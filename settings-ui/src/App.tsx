@@ -3,6 +3,7 @@ import { createUiBridge } from "./bridge/uiBridge";
 import { useSystemTheme } from "./bridge/useSystemTheme";
 import { useSystemLanguage } from "./bridge/useSystemLanguage";
 import { scrubWallpaperFromAssignment } from "./assignmentUtils";
+import { playbackOptionsOf } from "./playback";
 import type {
   AppSettings,
   LibraryItem,
@@ -114,13 +115,20 @@ export default function App() {
       if (assignment.kind === "none") {
         await bridge.clearAssignment(monitorId);
       } else if (assignment.kind === "single") {
-        await bridge.assignSingle(monitorId, assignment.wallpaperId, assignment.fpsCap);
+        await bridge.assignSingle(monitorId, assignment.wallpaperId, playbackOptionsOf(assignment));
       } else {
-        await bridge.assignPlaylist(monitorId, assignment.playlist, assignment.fpsCap);
+        await bridge.assignPlaylist(monitorId, assignment.playlist, playbackOptionsOf(assignment));
       }
     } catch (error) {
       console.error("Failed to save monitor assignment", error);
       return false;
+    }
+    if (assignment.kind !== "none") {
+      // Mirrors ui_bridge.cpp: whatever volume/mute was just saved becomes
+      // the starting point the next not-yet-assigned monitor is offered.
+      setSettings((prev) =>
+        prev ? { ...prev, defaultVolume: assignment.volume, defaultMuted: assignment.muted } : prev,
+      );
     }
     if (settings?.syncMonitors) {
       // The native side just mirrored this to every other monitor too —
@@ -355,6 +363,8 @@ export default function App() {
             library={library}
             syncMonitors={settings.syncMonitors}
             onSyncMonitorsChange={(checked) => handleSettingsChange({ syncMonitors: checked })}
+            defaultVolume={settings.defaultVolume ?? 100}
+            defaultMuted={settings.defaultMuted ?? false}
             onClose={() => setEditingMonitor(null)}
             onSave={handleSaveAssignment}
           />
@@ -372,6 +382,8 @@ export default function App() {
             initialWallpaperId={quickAssignItem.id}
             syncMonitors={settings.syncMonitors}
             onSyncMonitorsChange={(checked) => handleSettingsChange({ syncMonitors: checked })}
+            defaultVolume={settings.defaultVolume ?? 100}
+            defaultMuted={settings.defaultMuted ?? false}
             onClose={() => setQuickAssignItem(null)}
             onSave={handleSaveAssignment}
           />

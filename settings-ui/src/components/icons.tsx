@@ -79,3 +79,47 @@ export function SettingsIcon({ className }: IconProps) {
     </svg>
   );
 }
+
+// Speaker glyphs for AssignDialog's mute toggle (#120) — same 20x20
+// outline style as the tab icons above.
+export function VolumeIcon({ className }: IconProps) {
+  return (
+    <svg
+      className={className}
+      width="20"
+      height="20"
+      viewBox="0 0 20 20"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M3.5 8v4h3l4 3.5v-11l-4 3.5z" />
+      <path d="M13.5 7.5a3.5 3.5 0 0 1 0 5" />
+      <path d="M15.5 5.5a6.5 6.5 0 0 1 0 9" />
+    </svg>
+  );
+}
+
+export function MutedIcon({ className }: IconProps) {
+  return (
+    <svg
+      className={className}
+      width="20"
+      height="20"
+      viewBox="0 0 20 20"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M3.5 8v4h3l4 3.5v-11l-4 3.5z" />
+      <path d="M13.5 8l4 4" />
+      <path d="M17.5 8l-4 4" />
+    </svg>
+  );
+}

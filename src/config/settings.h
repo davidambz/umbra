@@ -58,6 +58,13 @@ struct Settings {
     // language by the native side (tray menu strings) and by settings-ui's
     // own i18n module, not stored pre-resolved.
     std::string languageOverride = "system";
+    // The volume/mute the assign dialog's slider starts at for a monitor
+    // with no assignment yet (#120). Not a user-facing setting of its own:
+    // ui_bridge.cpp overwrites both with whatever was last saved through
+    // assignSingle/assignPlaylist, so the slider remembers the user's
+    // last choice instead of resetting to 100% every time.
+    int defaultVolume = kMaxVolume;
+    bool defaultMuted = false;
     std::vector<WallpaperProfile> profiles;
 
     static Settings loadFromString(const std::string& json);

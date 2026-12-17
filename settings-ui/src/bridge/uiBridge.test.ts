@@ -1,5 +1,14 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { createUiBridge } from "./uiBridge";
+import type { PlaybackOptions } from "../types";
+
+// The playback fields every non-"none" assignment carries — irrelevant to
+// what these tests check, so kept out of each fixture's way.
+const AUDIO = { volume: 100, muted: false, playbackSpeed: 1 } as const;
+
+function playback(fpsCap: number, overrides: Partial<PlaybackOptions> = {}): PlaybackOptions {
+  return { fpsCap, ...AUDIO, ...overrides };
+}
 
 describe("mock ui bridge", () => {
   beforeEach(() => {
@@ -19,10 +28,10 @@ describe("mock ui bridge", () => {
     const [monitor] = await bridge.getMonitors();
     const [wallpaper] = await bridge.getLibrary();
 
-    await bridge.assignSingle(monitor.id, wallpaper.id, 30);
+    await bridge.assignSingle(monitor.id, wallpaper.id, playback(30));
     const assignment = await bridge.getAssignment(monitor.id);
 
-    expect(assignment).toEqual({ kind: "single", wallpaperId: wallpaper.id, fpsCap: 30 });
+    expect(assignment).toEqual({ kind: "single", wallpaperId: wallpaper.id, fpsCap: 30, ...AUDIO });
   });
 
   it("clearAssignment resets a monitor back to none", async () => {
@@ -30,7 +39,7 @@ describe("mock ui bridge", () => {
     const [monitor] = await bridge.getMonitors();
     const [wallpaper] = await bridge.getLibrary();
 
-    await bridge.assignSingle(monitor.id, wallpaper.id, 30);
+    await bridge.assignSingle(monitor.id, wallpaper.id, playback(30));
     await bridge.clearAssignment(monitor.id);
 
     expect(await bridge.getAssignment(monitor.id)).toEqual({ kind: "none" });
@@ -41,7 +50,7 @@ describe("mock ui bridge", () => {
     const [monitor] = await bridge.getMonitors();
     const [wallpaper] = await bridge.getLibrary();
 
-    await bridge.assignSingle(monitor.id, wallpaper.id, 30);
+    await bridge.assignSingle(monitor.id, wallpaper.id, playback(30));
     await bridge.removeWallpaper(wallpaper.id);
 
     expect(await bridge.getAssignment(monitor.id)).toEqual({ kind: "none" });
@@ -56,14 +65,14 @@ describe("mock ui bridge", () => {
     await bridge.assignPlaylist(
       monitor.id,
       { wallpaperIds: [first.id, second.id], intervalSeconds: 300, mode: "sequential" },
-      30,
+      playback(30),
     );
     await bridge.removeWallpaper(first.id);
 
     expect(await bridge.getAssignment(monitor.id)).toEqual({
       kind: "playlist",
       playlist: { wallpaperIds: [second.id], intervalSeconds: 300, mode: "sequential" },
-      fpsCap: 30,
+      fpsCap: 30, ...AUDIO,
     });
   });
 
@@ -122,17 +131,17 @@ describe("mock ui bridge", () => {
     const [wallpaper] = await bridge.getLibrary();
     await bridge.updateSettings({ syncMonitors: true });
 
-    await bridge.assignSingle(secondary.id, wallpaper.id, 30);
+    await bridge.assignSingle(secondary.id, wallpaper.id, playback(30));
 
     expect(await bridge.getAssignment(primary.id)).toEqual({
       kind: "single",
       wallpaperId: wallpaper.id,
-      fpsCap: 30,
+      fpsCap: 30, ...AUDIO,
     });
     expect(await bridge.getAssignment(secondary.id)).toEqual({
       kind: "single",
       wallpaperId: wallpaper.id,
-      fpsCap: 30,
+      fpsCap: 30, ...AUDIO,
     });
   });
 
@@ -141,7 +150,7 @@ describe("mock ui bridge", () => {
     const [primary, secondary] = await bridge.getMonitors();
     const [wallpaper] = await bridge.getLibrary();
     await bridge.updateSettings({ syncMonitors: true });
-    await bridge.assignSingle(primary.id, wallpaper.id, 30);
+    await bridge.assignSingle(primary.id, wallpaper.id, playback(30));
 
     await bridge.clearAssignment(secondary.id);
 
@@ -155,7 +164,7 @@ describe("mock ui bridge", () => {
     const [wallpaper] = await bridge.getLibrary();
     const primaryAssignmentBefore = await bridge.getAssignment(primary.id);
 
-    await bridge.assignSingle(secondary.id, wallpaper.id, 30);
+    await bridge.assignSingle(secondary.id, wallpaper.id, playback(30));
 
     expect(await bridge.getAssignment(primary.id)).toEqual(primaryAssignmentBefore);
   });
@@ -164,14 +173,14 @@ describe("mock ui bridge", () => {
     const bridge = createUiBridge();
     const [primary, secondary] = await bridge.getMonitors();
     const [wallpaper] = await bridge.getLibrary();
-    await bridge.assignSingle(primary.id, wallpaper.id, 30);
+    await bridge.assignSingle(primary.id, wallpaper.id, playback(30));
 
     await bridge.updateSettings({ syncMonitors: true });
 
     expect(await bridge.getAssignment(secondary.id)).toEqual({
       kind: "single",
       wallpaperId: wallpaper.id,
-      fpsCap: 30,
+      fpsCap: 30, ...AUDIO,
     });
   });
 
@@ -179,11 +188,44 @@ describe("mock ui bridge", () => {
     const bridge = createUiBridge();
     const [primary, secondary] = await bridge.getMonitors();
     const [wallpaper] = await bridge.getLibrary();
-    await bridge.assignSingle(secondary.id, wallpaper.id, 30);
+    await bridge.assignSingle(secondary.id, wallpaper.id, playback(30));
     await bridge.clearAssignment(primary.id);
 
     await bridge.updateSettings({ syncMonitors: true });
 
     expect(await bridge.getAssignment(secondary.id)).toEqual({ kind: "none" });
+  });
+
+  it("round-trips volume, mute and playback speed", async () => {
+    const bridge = createUiBridge();
+    const [monitor] = await bridge.getMonitors();
+    const [wallpaper] = await bridge.getLibrary();
+
+    await bridge.assignSingle(
+      monitor.id,
+      wallpaper.id,
+      playback(30, { volume: 35, muted: true, playbackSpeed: 1.5 }),
+    );
+
+    expect(await bridge.getAssignment(monitor.id)).toEqual({
+      kind: "single",
+      wallpaperId: wallpaper.id,
+      fpsCap: 30,
+      volume: 35,
+      muted: true,
+      playbackSpeed: 1.5,
+    });
+  });
+
+  it("remembers the last saved volume/mute as the dialog default", async () => {
+    const bridge = createUiBridge();
+    const [monitor] = await bridge.getMonitors();
+    const [wallpaper] = await bridge.getLibrary();
+
+    await bridge.assignSingle(monitor.id, wallpaper.id, playback(30, { volume: 20, muted: true }));
+
+    const settings = await bridge.getSettings();
+    expect(settings.defaultVolume).toBe(20);
+    expect(settings.defaultMuted).toBe(true);
   });
 });

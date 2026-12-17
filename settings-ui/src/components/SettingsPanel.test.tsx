@@ -17,6 +17,8 @@ function baseSettings(): AppSettings {
     syncMonitors: false,
     themeOverride: "system",
     languageOverride: "system",
+    defaultVolume: 100,
+    defaultMuted: false,
   };
 }
 

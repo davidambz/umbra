@@ -16,15 +16,33 @@
 
 #include "config/wallpaper_profile.h"
 
+#include <algorithm>
+#include <cmath>
 #include <stdexcept>
 
 namespace umbra {
 
 bool WallpaperProfile::isValid() const {
-    if (path.empty() || fpsCap <= 0) {
+    if (path.empty() || fpsCap <= 0 || !isValidVolume(volume) ||
+        !isValidPlaybackSpeed(playbackSpeed)) {
         return false;
     }
     return !isPlaylist() || playlistIntervalSeconds > 0;
+}
+
+bool isValidVolume(int volume) { return volume >= 0 && volume <= kMaxVolume; }
+
+bool isValidPlaybackSpeed(double speed) {
+    return std::isfinite(speed) && speed >= kMinPlaybackSpeed && speed <= kMaxPlaybackSpeed;
+}
+
+int clampVolume(int volume) { return std::clamp(volume, 0, kMaxVolume); }
+
+double clampPlaybackSpeed(double speed) {
+    if (std::isnan(speed)) {
+        return 1.0;
+    }
+    return std::clamp(speed, kMinPlaybackSpeed, kMaxPlaybackSpeed);
 }
 
 std::string toString(WallpaperType type) {

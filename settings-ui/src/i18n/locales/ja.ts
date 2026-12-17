@@ -56,6 +56,11 @@ export const ja: Strings = {
     emptyLibraryHint: "先にライブラリへ壁紙を追加してから、ここで割り当ててください。",
     wallpaperFieldLabel: "壁紙",
     fpsCapLabel: "FPS 上限",
+    volumeLabel: "音量",
+    mute: "ミュート",
+    unmute: "ミュート解除",
+    playbackSpeedLabel: "再生速度",
+    playbackSpeedResetHint: "左にドラッグすると遅く、右にドラッグすると速くなります。ダブルクリックで 1x に戻ります。",
     saveError: "保存できませんでした — 接続を確認してもう一度お試しください。",
   },
   wallpaperSelect: {

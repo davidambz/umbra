@@ -51,6 +51,8 @@ Settings Settings::loadFromString(const std::string& text) {
         settings.syncMonitors = root.value("syncMonitors", settings.syncMonitors);
         settings.themeOverride = root.value("themeOverride", settings.themeOverride);
         settings.languageOverride = root.value("languageOverride", settings.languageOverride);
+        settings.defaultVolume = clampVolume(root.value("defaultVolume", settings.defaultVolume));
+        settings.defaultMuted = root.value("defaultMuted", settings.defaultMuted);
 
         if (root.contains("profiles")) {
             for (const auto& item : root.at("profiles")) {
@@ -65,6 +67,14 @@ Settings Settings::loadFromString(const std::string& text) {
                         wallpaperTypeFromString(item.value("type", std::string("video")));
                     profile.monitorId = item.value("monitorId", std::string());
                     profile.fpsCap = item.value("fpsCap", 60);
+                    // Clamped rather than rejected: an out-of-range value
+                    // here can only come from a hand-edited file, and
+                    // dropping the whole profile over it would be harsher
+                    // than snapping it to the nearest valid setting.
+                    profile.volume = clampVolume(item.value("volume", profile.volume));
+                    profile.muted = item.value("muted", profile.muted);
+                    profile.playbackSpeed =
+                        clampPlaybackSpeed(item.value("playbackSpeed", profile.playbackSpeed));
                     profile.playlistPaths = item.value("playlistPaths", std::vector<std::string>{});
                     profile.playlistIntervalSeconds = item.value("playlistIntervalSeconds", 300);
                     profile.playlistMode = playlistModeFromString(
@@ -94,6 +104,8 @@ std::string Settings::toJsonString() const {
     root["syncMonitors"] = syncMonitors;
     root["themeOverride"] = themeOverride;
     root["languageOverride"] = languageOverride;
+    root["defaultVolume"] = defaultVolume;
+    root["defaultMuted"] = defaultMuted;
 
     json profilesJson = json::array();
     for (const auto& profile : profiles) {
@@ -102,6 +114,9 @@ std::string Settings::toJsonString() const {
         profileJson["type"] = toString(profile.type);
         profileJson["monitorId"] = profile.monitorId;
         profileJson["fpsCap"] = profile.fpsCap;
+        profileJson["volume"] = profile.volume;
+        profileJson["muted"] = profile.muted;
+        profileJson["playbackSpeed"] = profile.playbackSpeed;
         profileJson["playlistPaths"] = profile.playlistPaths;
         profileJson["playlistIntervalSeconds"] = profile.playlistIntervalSeconds;
         profileJson["playlistMode"] = toString(profile.playlistMode);

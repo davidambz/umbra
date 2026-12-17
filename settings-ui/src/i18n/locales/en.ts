@@ -58,6 +58,11 @@ export const en: Strings = {
     emptyLibraryHint: "Add a wallpaper to the library first, then assign it here.",
     wallpaperFieldLabel: "Wallpaper",
     fpsCapLabel: "FPS cap",
+    volumeLabel: "Volume",
+    mute: "Mute",
+    unmute: "Unmute",
+    playbackSpeedLabel: "Playback speed",
+    playbackSpeedResetHint: "Drag left to slow down, right to speed up. Double-click to reset to 1x.",
     saveError: "Couldn't save this — check the connection and try again.",
   },
   wallpaperSelect: {

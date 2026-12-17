@@ -19,6 +19,8 @@ function fakeBridge(theme: "light" | "dark"): UiBridge {
       syncMonitors: false,
       themeOverride: "system",
       languageOverride: "system",
+      defaultVolume: 100,
+      defaultMuted: false,
     }),
     getTheme: async () => theme,
     onThemeChange: () => () => {},

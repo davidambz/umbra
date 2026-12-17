@@ -58,6 +58,11 @@ export interface Strings {
     emptyLibraryHint: string;
     wallpaperFieldLabel: string;
     fpsCapLabel: string;
+    volumeLabel: string;
+    mute: string;
+    unmute: string;
+    playbackSpeedLabel: string;
+    playbackSpeedResetHint: string;
     saveError: string;
   };
   wallpaperSelect: {

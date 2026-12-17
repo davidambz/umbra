@@ -57,6 +57,11 @@ export const ptBR: Strings = {
     emptyLibraryHint: "Adicione um papel de parede à biblioteca antes de atribuí-lo aqui.",
     wallpaperFieldLabel: "Papel de parede",
     fpsCapLabel: "Limite de FPS",
+    volumeLabel: "Volume",
+    mute: "Silenciar",
+    unmute: "Ativar som",
+    playbackSpeedLabel: "Velocidade de reprodução",
+    playbackSpeedResetHint: "Arraste para a esquerda para desacelerar e para a direita para acelerar. Clique duas vezes para voltar a 1x.",
     saveError: "Não foi possível salvar — verifique a conexão e tente novamente.",
   },
   wallpaperSelect: {

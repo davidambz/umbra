@@ -54,6 +54,11 @@ export const fr: Strings = {
     emptyLibraryHint: "Ajoutez d'abord un fond d'écran à la bibliothèque, puis attribuez-le ici.",
     wallpaperFieldLabel: "Fond d'écran",
     fpsCapLabel: "Limite d'images/s",
+    volumeLabel: "Volume",
+    mute: "Couper le son",
+    unmute: "Rétablir le son",
+    playbackSpeedLabel: "Vitesse de lecture",
+    playbackSpeedResetHint: "Faites glisser vers la gauche pour ralentir, vers la droite pour accélérer. Double-cliquez pour revenir à 1x.",
     saveError: "Impossible d'enregistrer — vérifiez la connexion et réessayez.",
   },
   wallpaperSelect: {

@@ -108,10 +108,10 @@ constexpr char kBridgeShimScript[] = R"(
             return () => themeListeners.delete(callback);
         },
         getLanguage: () => call('getLanguage'),
-        assignSingle: (monitorId, wallpaperId, fpsCap) =>
-            call('assignSingle', { monitorId, wallpaperId, fpsCap }),
-        assignPlaylist: (monitorId, playlist, fpsCap) =>
-            call('assignPlaylist', { monitorId, playlist, fpsCap }),
+        assignSingle: (monitorId, wallpaperId, playback) =>
+            call('assignSingle', { monitorId, wallpaperId, ...playback }),
+        assignPlaylist: (monitorId, playlist, playback) =>
+            call('assignPlaylist', { monitorId, playlist, ...playback }),
         clearAssignment: (monitorId) => call('clearAssignment', { monitorId }),
         importWallpaper: (title, type) => call('importWallpaper', { title, type }),
         renameWallpaper: (id, newTitle) => call('renameWallpaper', { id, newTitle }),

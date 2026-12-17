@@ -46,6 +46,18 @@ struct WallpaperProfile {
     std::string monitorId;
     int fpsCap = 60;
 
+    // Audio/playback controls for video wallpapers (#119/#120/#121) —
+    // ignored for image/web content. volume is a 0-kMaxVolume percentage
+    // (Application maps it onto VideoEngine::setVolume's linear 0-1
+    // range); playbackSpeed is a multiplier, 1.0 being normal speed,
+    // bounded to [kMinPlaybackSpeed, kMaxPlaybackSpeed] — the same range
+    // settings-ui's speed slider offers and ui_bridge.cpp validates
+    // against, so a hand-edited value can't reach the decoder as e.g. 0
+    // or negative.
+    int volume = 100;
+    bool muted = false;
+    double playbackSpeed = 1.0;
+
     // Playlist rotation across multiple imported wallpapers (see
     // playlist/playlist.h) — empty when this profile is a single fixed
     // wallpaper. Each entry is an absolute path under LibraryManager's
@@ -61,6 +73,19 @@ struct WallpaperProfile {
     bool isPlaylist() const { return !playlistPaths.empty(); }
     bool isValid() const;
 };
+
+inline constexpr int kMaxVolume = 100;
+inline constexpr double kMinPlaybackSpeed = 0.25;
+inline constexpr double kMaxPlaybackSpeed = 2.0;
+
+bool isValidVolume(int volume);
+// False for NaN/infinity as well as anything outside
+// [kMinPlaybackSpeed, kMaxPlaybackSpeed].
+bool isValidPlaybackSpeed(double speed);
+// Clamped into range, for values read back from a hand-edited
+// settings.json — NaN falls back to 1.0 rather than to either bound.
+int clampVolume(int volume);
+double clampPlaybackSpeed(double speed);
 
 std::string toString(WallpaperType type);
 WallpaperType wallpaperTypeFromString(const std::string& value);

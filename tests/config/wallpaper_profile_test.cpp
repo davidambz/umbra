@@ -18,6 +18,9 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
+#include <limits>
+
 using umbra::WallpaperProfile;
 using umbra::WallpaperType;
 
@@ -72,4 +75,55 @@ TEST(WallpaperType, RoundTripsThroughString) {
 
 TEST(WallpaperType, ThrowsOnUnknownString) {
     EXPECT_THROW(umbra::wallpaperTypeFromString("bogus"), std::invalid_argument);
+}
+
+TEST(WallpaperProfile, PlaybackFieldsDefaultToFullVolumeUnmutedNormalSpeed) {
+    WallpaperProfile profile;
+    EXPECT_EQ(profile.volume, 100);
+    EXPECT_FALSE(profile.muted);
+    EXPECT_DOUBLE_EQ(profile.playbackSpeed, 1.0);
+}
+
+TEST(WallpaperProfile, InvalidWithAnOutOfRangeVolume) {
+    WallpaperProfile profile;
+    profile.path = "C:/wallpapers/rain.mp4";
+    profile.volume = -1;
+    EXPECT_FALSE(profile.isValid());
+    profile.volume = 101;
+    EXPECT_FALSE(profile.isValid());
+}
+
+TEST(WallpaperProfile, InvalidWithAnOutOfRangePlaybackSpeed) {
+    WallpaperProfile profile;
+    profile.path = "C:/wallpapers/rain.mp4";
+    profile.playbackSpeed = 0.0;
+    EXPECT_FALSE(profile.isValid());
+    profile.playbackSpeed = 2.5;
+    EXPECT_FALSE(profile.isValid());
+}
+
+TEST(PlaybackRanges, ValidatesVolume) {
+    EXPECT_TRUE(umbra::isValidVolume(0));
+    EXPECT_TRUE(umbra::isValidVolume(100));
+    EXPECT_FALSE(umbra::isValidVolume(-1));
+    EXPECT_FALSE(umbra::isValidVolume(101));
+}
+
+TEST(PlaybackRanges, ValidatesPlaybackSpeed) {
+    EXPECT_TRUE(umbra::isValidPlaybackSpeed(0.25));
+    EXPECT_TRUE(umbra::isValidPlaybackSpeed(1.0));
+    EXPECT_TRUE(umbra::isValidPlaybackSpeed(2.0));
+    EXPECT_FALSE(umbra::isValidPlaybackSpeed(0.0));
+    EXPECT_FALSE(umbra::isValidPlaybackSpeed(-1.0));
+    EXPECT_FALSE(umbra::isValidPlaybackSpeed(2.01));
+    EXPECT_FALSE(umbra::isValidPlaybackSpeed(std::nan("")));
+    EXPECT_FALSE(umbra::isValidPlaybackSpeed(std::numeric_limits<double>::infinity()));
+}
+
+TEST(PlaybackRanges, ClampsHandEditedValues) {
+    EXPECT_EQ(umbra::clampVolume(-5), 0);
+    EXPECT_EQ(umbra::clampVolume(500), 100);
+    EXPECT_DOUBLE_EQ(umbra::clampPlaybackSpeed(0.0), 0.25);
+    EXPECT_DOUBLE_EQ(umbra::clampPlaybackSpeed(9.0), 2.0);
+    EXPECT_DOUBLE_EQ(umbra::clampPlaybackSpeed(std::nan("")), 1.0);
 }

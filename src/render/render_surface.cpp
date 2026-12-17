@@ -16,6 +16,7 @@
 
 #include "render/render_surface.h"
 
+#include <d3d11_4.h>
 #include <dxgi.h>
 
 #include <stdexcept>
@@ -63,13 +64,24 @@ RenderSurface::RenderSurface(HWND window, int width, int height) : width_(width)
     const D3D_FEATURE_LEVEL featureLevels[] = {D3D_FEATURE_LEVEL_11_0};
     D3D_FEATURE_LEVEL selectedLevel{};
 
-    UINT deviceFlags = 0;
+    // VIDEO_SUPPORT lets VideoEngine hand this device to Media Foundation
+    // so decoding and color conversion run on the GPU (see
+    // VideoEngine::openSource) instead of costing ~20ms of CPU per 1080p
+    // frame on the render thread. Dropped again below if a driver refuses
+    // it — VideoEngine then falls back to decoding on the CPU.
+    UINT deviceFlags = D3D11_CREATE_DEVICE_VIDEO_SUPPORT;
 #ifndef NDEBUG
     deviceFlags |= D3D11_CREATE_DEVICE_DEBUG;
 #endif
     HRESULT hr =
         D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, deviceFlags, featureLevels, 1,
                           D3D11_SDK_VERSION, &device_, &selectedLevel, &context_);
+    if (FAILED(hr) && (deviceFlags & D3D11_CREATE_DEVICE_VIDEO_SUPPORT)) {
+        deviceFlags &= ~D3D11_CREATE_DEVICE_VIDEO_SUPPORT;
+        hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, deviceFlags,
+                               featureLevels, 1, D3D11_SDK_VERSION, &device_, &selectedLevel,
+                               &context_);
+    }
     if (FAILED(hr) && (deviceFlags & D3D11_CREATE_DEVICE_DEBUG)) {
         // The D3D11 debug layer requires the optional "Graphics Tools"
         // Windows feature; fall back to a non-debug device rather than
@@ -81,6 +93,13 @@ RenderSurface::RenderSurface(HWND window, int width, int height) : width_(width)
     }
     if (FAILED(hr)) {
         throw std::runtime_error("failed to create Direct3D 11 device");
+    }
+    // Media Foundation's decoder uses this device from its own worker
+    // threads once VideoEngine shares it; without multithread protection
+    // that races the render thread's own use of the immediate context.
+    Microsoft::WRL::ComPtr<ID3D11Multithread> multithread;
+    if (SUCCEEDED(device_.As(&multithread))) {
+        multithread->SetMultithreadProtected(TRUE);
     }
 
     swapChain_ = createSwapChain(window, width, height, device_.Get());

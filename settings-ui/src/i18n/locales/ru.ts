@@ -63,6 +63,11 @@ export const ru: Strings = {
     emptyLibraryHint: "Сначала добавьте обои в библиотеку, затем назначьте их здесь.",
     wallpaperFieldLabel: "Обои",
     fpsCapLabel: "Ограничение FPS",
+    volumeLabel: "Громкость",
+    mute: "Выключить звук",
+    unmute: "Включить звук",
+    playbackSpeedLabel: "Скорость воспроизведения",
+    playbackSpeedResetHint: "Тяните влево, чтобы замедлить, вправо — чтобы ускорить. Двойной щелчок возвращает 1x.",
     saveError: "Не удалось сохранить — проверьте подключение и попробуйте снова.",
   },
   wallpaperSelect: {

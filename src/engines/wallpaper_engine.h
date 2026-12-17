@@ -46,6 +46,13 @@ class IWallpaperEngine {
     // Pixel size of currentFrame(), for computeFitRect(). All-zero if
     // currentFrame() is nullptr.
     virtual Size frameSize() const = 0;
+
+    // Rendering for this engine's monitor was paused or resumed
+    // (fullscreen app, battery throttle, manual pause-all). advance()
+    // simply stops being called while paused, which is all a purely
+    // visual engine needs — but anything that plays on its own clock in
+    // the meantime (VideoEngine's audio, #119) has to be told to stop.
+    virtual void setPaused(bool /*paused*/) {}
 };
 
 }  // namespace umbra

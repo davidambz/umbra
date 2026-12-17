@@ -30,11 +30,24 @@ export interface Playlist {
   mode: PlaylistMode;
 }
 
+/**
+ * Per-assignment playback settings — mirrors WallpaperProfile's fpsCap/volume/muted/
+ * playbackSpeed. volume/muted/playbackSpeed only affect video content.
+ */
+export interface PlaybackOptions {
+  fpsCap: number;
+  /** 0–100. */
+  volume: number;
+  muted: boolean;
+  /** Multiplier, MIN_PLAYBACK_SPEED–MAX_PLAYBACK_SPEED (playback.ts); 1 is normal speed. */
+  playbackSpeed: number;
+}
+
 /** What's currently assigned to one monitor: nothing, a single wallpaper, or a playlist. */
 export type MonitorAssignment =
   | { kind: "none" }
-  | { kind: "single"; wallpaperId: string; fpsCap: number }
-  | { kind: "playlist"; playlist: Playlist; fpsCap: number };
+  | ({ kind: "single"; wallpaperId: string } & PlaybackOptions)
+  | ({ kind: "playlist"; playlist: Playlist } & PlaybackOptions);
 
 export interface AppSettings {
   launchOnStartup: boolean;
@@ -53,6 +66,12 @@ export interface AppSettings {
   themeOverride: ThemeOverride;
   /** "system" (default) follows the OS UI language; otherwise pins one Locale. */
   languageOverride: LanguageOverride;
+  /**
+   * Where the assign dialog's volume control starts for a monitor with no assignment yet.
+   * Not edited directly: the native side updates both to whatever was last saved.
+   */
+  defaultVolume: number;
+  defaultMuted: boolean;
 }
 
 export type Theme = "light" | "dark";

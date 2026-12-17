@@ -16,7 +16,10 @@
 
 #include "engines/playback_clock.h"
 
+#include <algorithm>
 #include <cmath>
+
+#include "config/wallpaper_profile.h"
 
 namespace umbra {
 
@@ -26,9 +29,13 @@ PlaybackClock::PlaybackClock(double durationSeconds, int fpsCap)
 
 bool PlaybackClock::advance(double deltaSeconds) {
     if (durationSeconds_ > 0.0) {
-        position_ = std::fmod(position_ + deltaSeconds, durationSeconds_);
-        if (position_ < 0.0) {
-            position_ += durationSeconds_;
+        const double next = position_ + deltaSeconds * speed_;
+        const double wraps = std::floor(next / durationSeconds_);
+        loopCount_ += static_cast<long long>(wraps);
+        position_ = next - wraps * durationSeconds_;
+        if (position_ < 0.0 || position_ >= durationSeconds_) {
+            // Floating-point edge right at a boundary.
+            position_ = 0.0;
         }
     }
 
@@ -42,6 +49,30 @@ bool PlaybackClock::advance(double deltaSeconds) {
     }
     sinceLastFrame_ = std::fmod(sinceLastFrame_, frameIntervalSeconds_);
     return true;
+}
+
+void PlaybackClock::setSpeed(double speed) {
+    if (std::isnan(speed)) {
+        return;
+    }
+    speed_ = std::clamp(speed, kMinPlaybackSpeed, kMaxPlaybackSpeed);
+}
+
+void PlaybackClock::syncTo(double masterTimelineSeconds) {
+    if (durationSeconds_ <= 0.0 || !std::isfinite(masterTimelineSeconds) ||
+        masterTimelineSeconds < 0.0) {
+        return;
+    }
+    const double loops = std::floor(masterTimelineSeconds / durationSeconds_);
+    loopCount_ = static_cast<long long>(loops);
+    position_ = masterTimelineSeconds - loops * durationSeconds_;
+    if (position_ < 0.0 || position_ >= durationSeconds_) {
+        position_ = 0.0;
+    }
+}
+
+double PlaybackClock::timelineSeconds() const {
+    return static_cast<double>(loopCount_) * durationSeconds_ + position_;
 }
 
 }  // namespace umbra

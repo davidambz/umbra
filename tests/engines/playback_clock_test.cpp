@@ -18,6 +18,8 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
+
 using umbra::PlaybackClock;
 
 TEST(PlaybackClock, PositionAdvancesByDeltaSeconds) {
@@ -57,4 +59,76 @@ TEST(PlaybackClock, CappedFpsCanProduceMultipleDueFramesAcrossOneLargeAdvance) {
     // 0.36s / 0.1s interval leaves ~0.06s of remainder before the next is due.
     EXPECT_FALSE(clock.advance(0.03));
     EXPECT_TRUE(clock.advance(0.03));
+}
+
+TEST(PlaybackClock, SpeedScalesMediaTimeButNotFramePacing) {
+    PlaybackClock clock(10.0, /*fpsCap=*/10);
+    clock.setSpeed(2.0);
+    EXPECT_TRUE(clock.advance(0.1));
+    EXPECT_DOUBLE_EQ(clock.positionSeconds(), 0.2);
+    // Frame pacing still follows real elapsed time: 0.05s more isn't a
+    // full 0.1s interval, even though it covers 0.1s of media time.
+    EXPECT_FALSE(clock.advance(0.05));
+}
+
+TEST(PlaybackClock, SpeedIsClampedToTheSupportedRange) {
+    PlaybackClock clock(10.0, /*fpsCap=*/0);
+    clock.setSpeed(0.0);
+    EXPECT_DOUBLE_EQ(clock.speed(), 0.25);
+    clock.setSpeed(-1.0);
+    EXPECT_DOUBLE_EQ(clock.speed(), 0.25);
+    clock.setSpeed(5.0);
+    EXPECT_DOUBLE_EQ(clock.speed(), 2.0);
+}
+
+TEST(PlaybackClock, CountsLoops) {
+    PlaybackClock clock(4.0, /*fpsCap=*/0);
+    clock.advance(3.0);
+    EXPECT_EQ(clock.loopCount(), 0);
+    clock.advance(3.0);
+    EXPECT_EQ(clock.loopCount(), 1);
+    clock.advance(9.0);  // 2.0 + 9.0 = 11.0 -> two more wraps
+    EXPECT_EQ(clock.loopCount(), 3);
+    EXPECT_DOUBLE_EQ(clock.positionSeconds(), 3.0);
+    EXPECT_DOUBLE_EQ(clock.timelineSeconds(), 15.0);
+}
+
+TEST(PlaybackClock, SyncToJumpsForwardOntoTheMasterTimeline) {
+    PlaybackClock clock(4.0, /*fpsCap=*/0);
+    clock.advance(1.0);
+    clock.syncTo(9.5);
+    EXPECT_EQ(clock.loopCount(), 2);
+    EXPECT_DOUBLE_EQ(clock.positionSeconds(), 1.5);
+}
+
+TEST(PlaybackClock, SyncToPullsTheClockBackWhenItRanAheadOfTheMaster) {
+    // A clock fed nominal tick times can run ahead of the audio; staying
+    // ahead forever would leave video permanently out of sync.
+    PlaybackClock clock(4.0, /*fpsCap=*/0);
+    clock.advance(5.0);
+    clock.syncTo(4.5);
+    EXPECT_EQ(clock.loopCount(), 1);
+    EXPECT_DOUBLE_EQ(clock.positionSeconds(), 0.5);
+}
+
+TEST(PlaybackClock, SyncToCanMoveBackAcrossTheLoopPoint) {
+    PlaybackClock clock(4.0, /*fpsCap=*/0);
+    clock.advance(4.1);
+    clock.syncTo(3.9);
+    EXPECT_EQ(clock.loopCount(), 0);
+    EXPECT_NEAR(clock.positionSeconds(), 3.9, 1e-9);
+}
+
+TEST(PlaybackClock, SyncToIgnoresInvalidTimelines) {
+    PlaybackClock clock(4.0, /*fpsCap=*/0);
+    clock.advance(1.0);
+    clock.syncTo(-1.0);
+    clock.syncTo(std::nan(""));
+    EXPECT_DOUBLE_EQ(clock.positionSeconds(), 1.0);
+}
+
+TEST(PlaybackClock, SyncToIsANoOpWithoutAKnownDuration) {
+    PlaybackClock clock(0.0, /*fpsCap=*/0);
+    clock.syncTo(3.0);
+    EXPECT_DOUBLE_EQ(clock.positionSeconds(), 0.0);
 }
