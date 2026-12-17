@@ -155,6 +155,7 @@ class UrlDownloader {
 
    private:
     void run(std::string url);
+    void download(const std::string& url);
     bool ensureYtDlp();
     bool ensureFfmpeg();
     bool downloadVerified(const std::string& url, const std::string& checksumsUrl,

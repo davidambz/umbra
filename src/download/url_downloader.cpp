@@ -47,7 +47,7 @@ bool isFresh(const fs::path& file, int maxAgeDays) {
 }
 
 std::string lowerExtension(const fs::path& file) {
-    std::string extension = file.extension().string();
+    std::string extension = pathToUtf8(file.extension());
     for (char& c : extension) {
         c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     }
@@ -63,7 +63,8 @@ bool isImportableExtension(const std::string& extension) {
 
 bool extractZipBinFolder(const fs::path& zipPath, const fs::path& destDir) {
     int errorCode = 0;
-    zip_t* archive = zip_open(zipPath.string().c_str(), ZIP_RDONLY, &errorCode);
+    // libzip takes UTF-8 file names on Windows.
+    zip_t* archive = zip_open(pathToUtf8(zipPath).c_str(), ZIP_RDONLY, &errorCode);
     if (archive == nullptr) {
         return false;
     }
@@ -73,7 +74,11 @@ bool extractZipBinFolder(const fs::path& zipPath, const fs::path& destDir) {
     bool extractedAny = false;
     const zip_int64_t entries = zip_get_num_entries(archive, 0);
     for (zip_int64_t i = 0; ok && i < entries; ++i) {
-        const std::string name = zip_get_name(archive, static_cast<zip_uint64_t>(i), 0);
+        const char* rawName = zip_get_name(archive, static_cast<zip_uint64_t>(i), 0);
+        if (rawName == nullptr) {
+            continue;  // unreadable entry name: not one of the files we want
+        }
+        const std::string name = rawName;
         // "<top>/bin/<file>": exactly a file directly inside a bin folder.
         const size_t lastSlash = name.find_last_of('/');
         if (lastSlash == std::string::npos || lastSlash + 1 == name.size()) {
@@ -94,7 +99,8 @@ bool extractZipBinFolder(const fs::path& zipPath, const fs::path& destDir) {
             ok = false;
             break;
         }
-        std::ofstream out(destDir / fileName, std::ios::binary | std::ios::trunc);
+        std::ofstream out(destDir / fs::path(std::u8string(fileName.begin(), fileName.end())),
+                          std::ios::binary | std::ios::trunc);
         std::vector<char> chunk(1 << 16);
         zip_int64_t read = 0;
         while (out && (read = zip_fread(entry, chunk.data(), chunk.size())) > 0) {
@@ -203,7 +209,7 @@ void UrlDownloader::fail(DownloadError error, std::string detail) {
 
 void UrlDownloader::finishWith(const fs::path& file) {
     if (!isImportableExtension(lowerExtension(file))) {
-        fail(DownloadError::UnsupportedMedia, file.extension().string());
+        fail(DownloadError::UnsupportedMedia, pathToUtf8(file.extension()));
         return;
     }
     std::lock_guard lock(mutex_);
@@ -217,11 +223,24 @@ void UrlDownloader::finishWith(const fs::path& file) {
 }
 
 void UrlDownloader::run(std::string url) {
+    // This is a std::thread's body: an exception escaping it would end
+    // the whole app, wallpapers included, so any that slips through is
+    // reported as a failed download instead.
+    try {
+        download(url);
+    } catch (const std::exception& error) {
+        fail(DownloadError::NetworkFailed, error.what());
+    } catch (...) {
+        fail(DownloadError::NetworkFailed);
+    }
+}
+
+void UrlDownloader::download(const std::string& url) {
     std::error_code ec;
     fs::remove_all(workDir_, ec);
     fs::create_directories(workDir_, ec);
     if (ec) {
-        fail(DownloadError::NetworkFailed, "couldn't create " + workDir_.string());
+        fail(DownloadError::NetworkFailed, "couldn't create " + pathToUtf8(workDir_));
         return;
     }
     if (const auto extension = directMediaExtension(url)) {
@@ -260,7 +279,8 @@ bool UrlDownloader::downloadVerified(const std::string& url, const std::string& 
     if (!expected) {
         return false;
     }
-    const fs::path partial = destination.string() + ".download";
+    fs::path partial = destination;
+    partial += ".download";
     const bool downloaded =
         transport_.downloadToFile(url, partial, [&](std::uint64_t received, std::uint64_t total) {
             if (cancelRequested_) {
@@ -366,10 +386,10 @@ void UrlDownloader::downloadWithYtDlp(const std::string& url) {
     // .part/.ytdl/.fNNN.<ext> files.
     fs::path produced;
     std::error_code ec;
-    for (const auto& entry : fs::directory_iterator(workDir_, ec)) {
-        const fs::path& path = entry.path();
-        if (entry.is_regular_file() && path.stem() == "media") {
-            produced = path;
+    for (fs::directory_iterator it(workDir_, ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code typeEc;
+        if (it->is_regular_file(typeEc) && it->path().stem() == "media") {
+            produced = it->path();
         }
     }
     if (*exitCode != 0 || produced.empty()) {

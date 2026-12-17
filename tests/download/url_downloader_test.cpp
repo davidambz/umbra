@@ -27,6 +27,7 @@
 #include <fstream>
 #include <map>
 #include <sstream>
+#include <stdexcept>
 #include <thread>
 
 #include "download/sha256.h"
@@ -112,6 +113,7 @@ class FakeRunner : public IProcessRunner {
     std::map<std::string, std::string> outputs;
     int exitCode = 0;
     bool waitForCancel = false;
+    bool throws = false;
 
     fs::path program;
     std::vector<std::string> args;
@@ -121,6 +123,9 @@ class FakeRunner : public IProcessRunner {
                            const std::function<void(const std::string&)>& onLine,
                            const std::function<bool()>& cancelled) override {
         ++runs;
+        if (throws) {
+            throw std::runtime_error("boom");
+        }
         program = programPath;
         args = arguments;
         const auto output = std::find(arguments.begin(), arguments.end(), "-o");
@@ -333,4 +338,12 @@ TEST(ExtractZipBinFolder, FailsOnSomethingThatIsntAZip) {
     writeFile(path, "not a zip");
     EXPECT_FALSE(extractZipBinFolder(path, fs::temp_directory_path() / "umbra_not_a_zip_out"));
     fs::remove(path);
+}
+
+TEST_F(UrlDownloaderTest, AnExceptionOnTheWorkerBecomesAFailedDownload) {
+    runner_.throws = true;
+    auto downloader = make();
+    const DownloadStatus status = runToEnd(*downloader, "https://www.youtube.com/watch?v=abc");
+    EXPECT_EQ(status.phase, DownloadPhase::Failed);
+    EXPECT_EQ(status.errorDetail, "boom");
 }

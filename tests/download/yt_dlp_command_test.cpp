@@ -109,3 +109,12 @@ TEST(WindowsCommandLine, DoublesTrailingBackslashesInsideQuotes) {
     // Backslashes not followed by a quote stay as they are.
     EXPECT_EQ(buildWindowsCommandLine({"a", "C:\\dir\\file"}), "a C:\\dir\\file");
 }
+
+TEST(YtDlpCommand, PassesNonAsciiFoldersAsUtf8) {
+    const std::filesystem::path folder(u8"Jo\u00e3o");
+    EXPECT_EQ(pathToUtf8(folder), "Jo\xc3\xa3o");
+
+    const auto args = buildYtDlpArguments("https://youtu.be/abc", folder, folder);
+    EXPECT_EQ(valueAfter(args, "--ffmpeg-location"), "Jo\xc3\xa3o");
+    EXPECT_EQ(valueAfter(args, "-o").rfind("Jo\xc3\xa3o", 0), 0u);
+}

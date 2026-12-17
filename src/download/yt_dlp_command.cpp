@@ -45,6 +45,11 @@ bool startsWith(const std::string& text, const std::string& prefix) {
 
 }  // namespace
 
+std::string pathToUtf8(const std::filesystem::path& path) {
+    const std::u8string utf8 = path.u8string();
+    return std::string(utf8.begin(), utf8.end());
+}
+
 std::vector<std::string> buildYtDlpArguments(const std::string& url,
                                              const std::filesystem::path& outputDir,
                                              const std::filesystem::path& ffmpegDir) {
@@ -74,9 +79,9 @@ std::vector<std::string> buildYtDlpArguments(const std::string& url,
         "--merge-output-format",
         "mp4",
         "--ffmpeg-location",
-        ffmpegDir.string(),
+        pathToUtf8(ffmpegDir),
         "-o",
-        (outputDir / "media.%(ext)s").string(),
+        pathToUtf8(outputDir / "media.%(ext)s"),
         "--",
         url,
     };

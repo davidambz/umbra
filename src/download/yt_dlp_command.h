@@ -28,6 +28,12 @@ namespace umbra {
 // file: pure argument building and output parsing, unit-tested on any
 // platform. Launching the process is Win32ProcessRunner's job.
 
+// path as UTF-8, whatever the platform. On Windows path::string() gives
+// the ANSI code page instead, which garbles (or throws on) a profile
+// folder like C:\Users\João — and every argument here ends up decoded as
+// UTF-8 by Win32ProcessRunner.
+std::string pathToUtf8(const std::filesystem::path& path);
+
 // Marks the progress lines our --progress-template makes yt-dlp print,
 // so they can't be confused with anything else on its output.
 inline constexpr const char* kYtDlpProgressMarker = "umbra-progress";
