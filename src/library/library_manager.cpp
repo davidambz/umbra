@@ -175,7 +175,8 @@ ImportError LibraryManager::checkNewTitle(const std::string& title) const {
     return ImportError::None;
 }
 
-ImportResult LibraryManager::import(const std::string& title, const fs::path& sourcePath) {
+ImportResult LibraryManager::import(const std::string& title, const fs::path& sourcePath,
+                                    ImportTransfer transfer) {
     ImportResult result;
 
     if (title.empty()) {
@@ -241,7 +242,20 @@ ImportResult LibraryManager::import(const std::string& title, const fs::path& so
     } else {
         const std::string normalizedName = (type == WallpaperType::Video ? "video" : "image") +
                                            toLower(sourcePath.extension().string());
-        fs::copy_file(sourcePath, destDir / normalizedName, fs::copy_options::none, ec);
+        const fs::path destFile = destDir / normalizedName;
+        bool moved = false;
+        if (transfer == ImportTransfer::Move) {
+            fs::rename(sourcePath, destFile, ec);
+            moved = !ec;
+            ec.clear();
+        }
+        if (!moved) {
+            fs::copy_file(sourcePath, destFile, fs::copy_options::none, ec);
+            if (!ec && transfer == ImportTransfer::Move) {
+                std::error_code removeEc;
+                fs::remove(sourcePath, removeEc);
+            }
+        }
         if (ec) {
             fs::remove_all(destDir, ec);
             result.error = ImportError::CopyFailed;

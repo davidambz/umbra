@@ -317,8 +317,6 @@ const char* downloadErrorName(DownloadError error) {
             return "networkFailed";
         case DownloadError::SiteFailed:
             return "siteFailed";
-        case DownloadError::TooLarge:
-            return "tooLarge";
         case DownloadError::UnsupportedMedia:
             return "unsupportedMedia";
         case DownloadError::None:
@@ -405,7 +403,8 @@ json UiBridge::takeUrlImportStatus() {
             return reply;
         case DownloadPhase::Finished: {
             const std::string title = std::exchange(pendingUrlImportTitle_, {});
-            const ImportResult imported = host_.library().import(title, status.file);
+            const ImportResult imported =
+                host_.library().import(title, status.file, ImportTransfer::Move);
             host_.discardUrlDownload();
             if (!imported.success) {
                 reply["phase"] = "failed";

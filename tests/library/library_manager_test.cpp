@@ -21,10 +21,12 @@
 
 #include <algorithm>
 #include <fstream>
+#include <iterator>
 
 using umbra::detectImportedFolderType;
 using umbra::detectWallpaperType;
 using umbra::ImportError;
+using umbra::ImportTransfer;
 using umbra::LibraryManager;
 using umbra::WallpaperType;
 
@@ -114,6 +116,41 @@ TEST_F(LibraryManagerTest, ImportsVideoFileWithNormalizedName) {
     ASSERT_TRUE(result.success);
     EXPECT_EQ(result.profile.type, WallpaperType::Video);
     EXPECT_TRUE(fs::exists(manager_->pathForTitle("Rainy Day") / "video.mp4"));
+}
+
+TEST_F(LibraryManagerTest, CopyImportLeavesTheSourceInPlace) {
+    const fs::path source = writeFile("rain.mp4", "fake video bytes");
+
+    ASSERT_TRUE(manager_->import("Rainy Day", source).success);
+
+    EXPECT_TRUE(fs::exists(source));
+}
+
+TEST_F(LibraryManagerTest, MoveImportTakesTheSourceFileInsteadOfCopyingIt) {
+    const fs::path source = writeFile("media.mp4", "downloaded bytes");
+
+    const auto result = manager_->import("Downloaded", source, ImportTransfer::Move);
+
+    ASSERT_TRUE(result.success);
+    EXPECT_EQ(result.profile.type, WallpaperType::Video);
+    const fs::path imported = manager_->pathForTitle("Downloaded") / "video.mp4";
+    ASSERT_TRUE(fs::exists(imported));
+    EXPECT_FALSE(fs::exists(source));
+    std::ifstream file(imported, std::ios::binary);
+    const std::string contents((std::istreambuf_iterator<char>(file)),
+                               std::istreambuf_iterator<char>());
+    EXPECT_EQ(contents, "downloaded bytes");
+}
+
+TEST_F(LibraryManagerTest, MoveImportLeavesTheSourceWhenTheTitleIsTaken) {
+    ASSERT_TRUE(manager_->import("Taken", writeFile("a.mp4", "first")).success);
+    const fs::path source = writeFile("media.mp4", "second");
+
+    const auto result = manager_->import("Taken", source, ImportTransfer::Move);
+
+    EXPECT_FALSE(result.success);
+    EXPECT_EQ(result.error, ImportError::DestinationAlreadyExists);
+    EXPECT_TRUE(fs::exists(source));
 }
 
 TEST_F(LibraryManagerTest, ImportsImageFileWithNormalizedName) {

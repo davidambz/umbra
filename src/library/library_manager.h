@@ -34,6 +34,16 @@ enum class ImportError {
     CopyFailed,
 };
 
+// How import() brings a single video/image file in. Move is for a file
+// Umbra itself downloaded (#134): it's thrown away right after, and a
+// rename on the same volume is instant where copying a multi-GB video
+// would take a minute. If the rename can't be done (another volume), it
+// falls back to a copy and then removes the source.
+enum class ImportTransfer {
+    Copy,
+    Move,
+};
+
 struct ImportResult {
     bool success = false;
     ImportError error = ImportError::None;
@@ -85,8 +95,10 @@ class LibraryManager {
     // Copies/extracts sourcePath into <storageRoot>/<title>/, normalizing the
     // internal file name by detected type (video.<ext>, image.<ext>; Web
     // content is copied as-is). Fails if the destination folder already
-    // exists, or if a Web source has no root-level index.html.
-    ImportResult import(const std::string& title, const std::filesystem::path& sourcePath);
+    // exists, or if a Web source has no root-level index.html. transfer
+    // only applies to a video/image file; Web content is always copied.
+    ImportResult import(const std::string& title, const std::filesystem::path& sourcePath,
+                        ImportTransfer transfer = ImportTransfer::Copy);
 
     // Whether import() would accept title for a new wallpaper — TitleEmpty,
     // InvalidTitle, DestinationAlreadyExists or None. Lets a slow import
