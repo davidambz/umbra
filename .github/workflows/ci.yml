@@ -12,6 +12,13 @@ on:
     paths-ignore:
       - "**/README.md"
 
+# The vcpkg ports tree everything builds against, pinned so upstream
+# renames can't break a build out of nowhere (webview2 became
+# webview2-sdk in December 2026 and broke the v0.2.0 release). Bump it
+# on purpose, together with any port renames in vcpkg.json.
+env:
+  VCPKG_COMMIT: 04a9d8e5212d01ee1dd9478eadd9caade4f8b0d4
+
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
@@ -24,11 +31,13 @@ jobs:
           path: |
             build/vcpkg_installed
             ~/.cache/vcpkg
-          key: vcpkg-${{ runner.os }}-${{ hashFiles('vcpkg.json') }}
+          key: vcpkg-${{ runner.os }}-${{ env.VCPKG_COMMIT }}-${{ hashFiles('vcpkg.json') }}
 
       - name: Set up vcpkg
         run: |
-          git clone --depth 1 https://github.com/microsoft/vcpkg.git ~/vcpkg
+          git init -q ~/vcpkg
+          git -C ~/vcpkg fetch -q --depth 1 https://github.com/microsoft/vcpkg.git "$VCPKG_COMMIT"
+          git -C ~/vcpkg checkout -q FETCH_HEAD
           ~/vcpkg/bootstrap-vcpkg.sh -disableMetrics
 
       - name: Configure
