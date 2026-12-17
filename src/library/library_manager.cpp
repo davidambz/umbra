@@ -298,6 +298,30 @@ bool LibraryManager::remove(const std::string& title) {
     return !ec && removedCount > 0;
 }
 
+namespace {
+
+fs::path thumbnailVersionMarker(const fs::path& storageRoot) {
+    return storageRoot / "thumbnails.version";
+}
+
+}  // namespace
+
+bool thumbnailsOutdated(const fs::path& storageRoot) {
+    std::ifstream marker(thumbnailVersionMarker(storageRoot));
+    int version = 0;
+    if (!(marker >> version)) {
+        return true;
+    }
+    return version < kThumbnailVersion;
+}
+
+void markThumbnailsCurrent(const fs::path& storageRoot) {
+    std::error_code ec;
+    fs::create_directories(storageRoot, ec);
+    std::ofstream marker(thumbnailVersionMarker(storageRoot), std::ios::trunc);
+    marker << kThumbnailVersion << '\n';
+}
+
 std::vector<LibraryEntry> LibraryManager::list() const {
     std::vector<LibraryEntry> entries;
 

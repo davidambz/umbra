@@ -26,6 +26,7 @@
 #include <future>
 #include <memory>
 #include <thread>
+#include <utility>
 
 #include "app/monitor_assignment.h"
 #include "app/render_policy.h"
@@ -442,6 +443,7 @@ bool Application::initialize(HINSTANCE instance) {
     }
 
     rebuildMonitorHosts();
+    refreshOutdatedThumbnails();
 
     SetTimer(messageWindow_, kTickTimerId, kTickIntervalMs, nullptr);
     SetTimer(messageWindow_, kUpdateCheckTimerId, kUpdateCheckIntervalMs, nullptr);
@@ -1065,6 +1067,34 @@ void Application::generateThumbnail(const std::string& title, WallpaperType type
         done->set_value();
     }).detach();
     doneFuture.wait_for(std::chrono::milliseconds(250));
+}
+
+void Application::refreshOutdatedThumbnails() {
+    const std::filesystem::path storageRoot = libraryManager_.storageRoot();
+    if (!thumbnailsOutdated(storageRoot)) {
+        return;
+    }
+    // Only video thumbnails changed (see kThumbnailVersion); images keep
+    // theirs. Done once, in the background, a few hundred ms per video;
+    // an open Settings window shows each new one on its next library read.
+    std::vector<std::pair<std::filesystem::path, std::filesystem::path>> videos;
+    for (const LibraryEntry& entry : libraryManager_.list()) {
+        if (entry.type == WallpaperType::Video) {
+            videos.emplace_back(entry.path, libraryManager_.thumbnailPathForTitle(entry.title));
+        }
+    }
+    // Detached for the same reason as generateThumbnail(): it only holds
+    // plain paths, nothing tied to Application's lifetime.
+    std::thread([storageRoot, videos = std::move(videos)]() {
+        if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) {
+            return;
+        }
+        for (const auto& [contentDir, destination] : videos) {
+            ThumbnailGenerator::generate(WallpaperType::Video, contentDir, destination);
+        }
+        CoUninitialize();
+        markThumbnailsCurrent(storageRoot);
+    }).detach();
 }
 
 void Application::setAllPaused(bool paused) { manuallyPausedAll_ = paused; }

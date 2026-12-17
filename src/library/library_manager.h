@@ -87,6 +87,20 @@ WallpaperType detectImportedFolderType(const std::filesystem::path& importedDir)
 // content (a single video/image file, or a folder/zip for a Web project)
 // into its own per-title directory, and renaming/removing entries.
 //
+// Which generation of ThumbnailGenerator made the thumbnails under a
+// library's storage root. Bumped whenever it starts picking frames
+// differently, so thumbnails made by an older one are redone once on the
+// next start (2: skips dark opening frames). Kept in a small marker file
+// in the storage root, which list() ignores since it isn't a folder.
+inline constexpr int kThumbnailVersion = 2;
+
+// True when storageRoot's thumbnails predate kThumbnailVersion, including
+// when no marker has ever been written.
+bool thumbnailsOutdated(const std::filesystem::path& storageRoot);
+
+// Records that storageRoot's thumbnails are now kThumbnailVersion.
+void markThumbnailsCurrent(const std::filesystem::path& storageRoot);
+
 // Pure filesystem logic, no Win32 dependency — part of the hexagonal core.
 class LibraryManager {
    public:
@@ -126,6 +140,8 @@ class LibraryManager {
     // storageRoot_'s immediate subdirectories (one per title, per
     // import()'s layout) rather than tracked separately.
     std::vector<LibraryEntry> list() const;
+
+    const std::filesystem::path& storageRoot() const { return storageRoot_; }
 
    private:
     std::filesystem::path storageRoot_;

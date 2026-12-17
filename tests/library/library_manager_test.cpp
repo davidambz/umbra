@@ -28,6 +28,8 @@ using umbra::detectWallpaperType;
 using umbra::ImportError;
 using umbra::ImportTransfer;
 using umbra::LibraryManager;
+using umbra::markThumbnailsCurrent;
+using umbra::thumbnailsOutdated;
 using umbra::WallpaperType;
 
 namespace fs = std::filesystem;
@@ -378,4 +380,29 @@ TEST_F(LibraryManagerTest, CheckNewTitleRejectsWhatImportWouldReject) {
 
     ASSERT_TRUE(manager_->import("Taken", writeFile("taken.mp4", "bytes")).success);
     EXPECT_EQ(manager_->checkNewTitle("Taken"), ImportError::DestinationAlreadyExists);
+}
+
+TEST_F(LibraryManagerTest, ThumbnailsAreOutdatedUntilMarkedCurrent) {
+    EXPECT_TRUE(thumbnailsOutdated(storage_));
+
+    markThumbnailsCurrent(storage_);
+    EXPECT_FALSE(thumbnailsOutdated(storage_));
+}
+
+TEST_F(LibraryManagerTest, AnOlderThumbnailVersionIsOutdated) {
+    fs::create_directories(storage_);
+    std::ofstream(storage_ / "thumbnails.version") << (umbra::kThumbnailVersion - 1) << "\n";
+    EXPECT_TRUE(thumbnailsOutdated(storage_));
+
+    std::ofstream(storage_ / "thumbnails.version") << "garbage";
+    EXPECT_TRUE(thumbnailsOutdated(storage_));
+}
+
+TEST_F(LibraryManagerTest, TheThumbnailMarkerIsNotAWallpaper) {
+    ASSERT_TRUE(manager_->import("Clip", writeFile("a.mp4", "bytes")).success);
+    markThumbnailsCurrent(storage_);
+
+    const auto entries = manager_->list();
+    ASSERT_EQ(entries.size(), 1u);
+    EXPECT_EQ(entries[0].title, "Clip");
 }

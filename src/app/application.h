@@ -119,6 +119,8 @@ class Application : public IUiBridgeHost {
     void advancePlaylistRotations(double elapsedSeconds);
     void onDisplayChange();
     void rebuildMonitorHosts();
+    // Redoes every video thumbnail once if they predate kThumbnailVersion.
+    void refreshOutdatedThumbnails();
     void rebuildMonitorHostsFromCurrentMonitorList();
     void applyRenderPolicies();
     void setAllPaused(bool paused);
