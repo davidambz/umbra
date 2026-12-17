@@ -35,8 +35,12 @@ Umbra is developed on Windows, from a WSL2 shell — the core config/library log
 - [Node.js](https://nodejs.org/) 22+ (to build `settings-ui/`, the Settings window's front-end)
 - [Inno Setup 6](https://jrsoftware.org/isinfo.php) (to build the installer)
 
+vcpkg is pinned to the commit in `VCPKG_COMMIT` (`.github/workflows/ci.yml`), the same one CI and releases build against. The latest vcpkg renamed a port this project uses, so a plain clone of it won't configure.
+
 ```sh
-git clone --depth 1 https://github.com/microsoft/vcpkg.git ~/vcpkg
+git init -q ~/vcpkg
+git -C ~/vcpkg fetch -q --depth 1 https://github.com/microsoft/vcpkg.git 04a9d8e5212d01ee1dd9478eadd9caade4f8b0d4
+git -C ~/vcpkg checkout -q FETCH_HEAD
 ~/vcpkg/bootstrap-vcpkg.sh -disableMetrics
 
 cmake -B build -DCMAKE_TOOLCHAIN_FILE=$HOME/vcpkg/scripts/buildsystems/vcpkg.cmake
