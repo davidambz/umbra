@@ -18,6 +18,8 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
+
 using umbra::PlaybackClock;
 
 TEST(PlaybackClock, PositionAdvancesByDeltaSeconds) {
@@ -99,11 +101,29 @@ TEST(PlaybackClock, SyncToJumpsForwardOntoTheMasterTimeline) {
     EXPECT_DOUBLE_EQ(clock.positionSeconds(), 1.5);
 }
 
-TEST(PlaybackClock, SyncToNeverMovesBackwards) {
+TEST(PlaybackClock, SyncToPullsTheClockBackWhenItRanAheadOfTheMaster) {
+    // A clock fed nominal tick times can run ahead of the audio; staying
+    // ahead forever would leave video permanently out of sync.
     PlaybackClock clock(4.0, /*fpsCap=*/0);
     clock.advance(5.0);
-    clock.syncTo(2.0);
+    clock.syncTo(4.5);
     EXPECT_EQ(clock.loopCount(), 1);
+    EXPECT_DOUBLE_EQ(clock.positionSeconds(), 0.5);
+}
+
+TEST(PlaybackClock, SyncToCanMoveBackAcrossTheLoopPoint) {
+    PlaybackClock clock(4.0, /*fpsCap=*/0);
+    clock.advance(4.1);
+    clock.syncTo(3.9);
+    EXPECT_EQ(clock.loopCount(), 0);
+    EXPECT_NEAR(clock.positionSeconds(), 3.9, 1e-9);
+}
+
+TEST(PlaybackClock, SyncToIgnoresInvalidTimelines) {
+    PlaybackClock clock(4.0, /*fpsCap=*/0);
+    clock.advance(1.0);
+    clock.syncTo(-1.0);
+    clock.syncTo(std::nan(""));
     EXPECT_DOUBLE_EQ(clock.positionSeconds(), 1.0);
 }
 

@@ -34,15 +34,15 @@ constexpr double kHundredNanosecondsPerSecond = 10'000'000.0;
 // sample's timestamp bigger than this is filled with silence rather than
 // closed up, so audio after the gap still lands where it belongs.
 constexpr double kGapToleranceSeconds = 0.005;
-// Never pad more than this much silence in one go — a corrupt timestamp
-// far in the future shouldn't stall decoding behind minutes of silence.
+// Silence for a gap is padded at most this much per feedSource() call, so
+// a long gap is spread across pumps rather than processed all at once.
 constexpr double kMaxSilencePadSeconds = 2.0;
 
 }  // namespace
 
 VideoAudioTrack::VideoAudioTrack(const std::wstring& path, double clipDurationSeconds,
                                  double startTimelineSeconds, double speed, float gain)
-    : clipDurationSeconds_(clipDurationSeconds), gain_(gain) {
+    : path_(path), clipDurationSeconds_(clipDurationSeconds), gain_(gain) {
     if (clipDurationSeconds_ <= 0.0) {
         // Without a known duration there's no loop length to keep audio
         // aligned to — VideoEngine doesn't ask for audio in that case.
@@ -173,38 +173,99 @@ long long VideoAudioTrack::loopEndFrame() const {
 }
 
 void VideoAudioTrack::finishLoop() {
+    // Padding out to the loop boundary happens in feedSource(), a bounded
+    // step per call, so a short audio track in a long clip doesn't make
+    // one pump() stretch a minute of silence.
+    paddingToLoopEnd_ = true;
+}
+
+bool VideoAudioTrack::padTowardLoopEnd() {
     const long long remaining = loopEndFrame() - absoluteFramesFed();
+    const long long step = std::llround(kMaxSilencePadSeconds * sampleRate_);
     if (remaining > 0) {
-        stretcher_->pushSilence(static_cast<size_t>(remaining));
+        stretcher_->pushSilence(static_cast<size_t>(std::min(remaining, step)));
     }
+    if (absoluteFramesFed() < loopEndFrame()) {
+        return true;
+    }
+    paddingToLoopEnd_ = false;
     ++loopIndex_;
-    if (!seekReaderTo(0.0)) {
-        failed_ = true;
+    rewindReader();
+    return true;
+}
+
+void VideoAudioTrack::rewindReader() {
+    // A fresh reader rather than SetCurrentPosition(0) on the one that
+    // just hit end of stream: on a synchronous source reader that
+    // seek-after-EOS occasionally leaves the next ReadSample() blocked
+    // forever (reproduced in a stress test: every hang was at the loop
+    // point), and ReadSample() runs on the render thread — one such hang
+    // froze every monitor for good. Opening a reader costs a few ms once
+    // per loop; a wedged render thread is unrecoverable.
+    reader_.Reset();
+    try {
+        openReader(path_);
+    } catch (const std::exception&) {
+        failed_ = true;  // VideoEngine reopens the whole track later
     }
 }
 
 bool VideoAudioTrack::feedSource() {
-    DWORD flags = 0;
-    LONGLONG timestamp = 0;
-    Microsoft::WRL::ComPtr<IMFSample> sample;
-    const HRESULT hr = reader_->ReadSample(MF_SOURCE_READER_FIRST_AUDIO_STREAM, 0, nullptr, &flags,
-                                           &timestamp, &sample);
-    if (FAILED(hr)) {
-        if (++consecutiveReadFailures_ >= kMaxConsecutiveReadFailures) {
-            failed_ = true;
-        }
-        return false;
+    if (paddingToLoopEnd_) {
+        return padTowardLoopEnd();
     }
-    consecutiveReadFailures_ = 0;
+    if (heldSample_ == nullptr) {
+        DWORD flags = 0;
+        LONGLONG timestamp = 0;
+        Microsoft::WRL::ComPtr<IMFSample> sample;
+        const HRESULT hr = reader_->ReadSample(MF_SOURCE_READER_FIRST_AUDIO_STREAM, 0, nullptr,
+                                               &flags, &timestamp, &sample);
+        if (FAILED(hr)) {
+            if (++consecutiveReadFailures_ >= kMaxConsecutiveReadFailures) {
+                failed_ = true;
+            }
+            return false;
+        }
+        consecutiveReadFailures_ = 0;
 
-    if (flags & MF_SOURCE_READERF_ENDOFSTREAM) {
-        finishLoop();
+        if (flags & MF_SOURCE_READERF_ENDOFSTREAM) {
+            finishLoop();
+            return true;
+        }
+        if (sample == nullptr) {
+            return true;  // a stream tick/gap notification, nothing to decode
+        }
+        heldSample_ = std::move(sample);
+        heldTimestamp_ = timestamp;
+    }
+
+    const double loopStartSeconds = static_cast<double>(loopIndex_) * clipDurationSeconds_;
+    const long long sampleStart = std::llround(
+        (loopStartSeconds + static_cast<double>(heldTimestamp_) / kHundredNanosecondsPerSecond) *
+        sampleRate_);
+    const long long loopEnd = loopEndFrame();
+
+    if (sampleStart > absoluteFramesFed() + std::llround(kGapToleranceSeconds * sampleRate_)) {
+        // A gap before this sample (a stream starting late, or a hole in
+        // it): pad silence up to its timestamp so it plays where it
+        // belongs. Padded in bounded steps across calls — the sample stays
+        // held until the gap is closed — so a long gap neither stalls one
+        // pump() nor gets cut short and shifts everything after it early.
+        const long long gap = std::min(sampleStart, loopEnd) - absoluteFramesFed();
+        const long long step = std::llround(kMaxSilencePadSeconds * sampleRate_);
+        if (gap > 0) {
+            stretcher_->pushSilence(static_cast<size_t>(std::min(gap, step)));
+        }
+        if (absoluteFramesFed() >= loopEnd) {
+            // The sample starts past the clip's duration — it belongs to
+            // nothing this loop plays.
+            heldSample_.Reset();
+            finishLoop();
+        }
         return true;
     }
-    if (sample == nullptr) {
-        return true;  // a stream tick/gap notification, nothing to decode
-    }
 
+    Microsoft::WRL::ComPtr<IMFSample> sample = std::move(heldSample_);
     Microsoft::WRL::ComPtr<IMFMediaBuffer> buffer;
     if (FAILED(sample->ConvertToContiguousBuffer(&buffer))) {
         return true;
@@ -219,20 +280,8 @@ bool VideoAudioTrack::feedSource() {
     size_t frames = length / frameBytes;
     const float* samples = reinterpret_cast<const float*>(data);
 
-    const double loopStartSeconds = static_cast<double>(loopIndex_) * clipDurationSeconds_;
     const long long fed = absoluteFramesFed();
-    const long long sampleStart = std::llround(
-        (loopStartSeconds + static_cast<double>(timestamp) / kHundredNanosecondsPerSecond) *
-        sampleRate_);
-    const long long loopEnd = loopEndFrame();
-
-    if (sampleStart > fed + std::llround(kGapToleranceSeconds * sampleRate_)) {
-        const long long gap = std::min({sampleStart, loopEnd}) - fed;
-        const long long cap = std::llround(kMaxSilencePadSeconds * sampleRate_);
-        if (gap > 0) {
-            stretcher_->pushSilence(static_cast<size_t>(std::min(gap, cap)));
-        }
-    } else if (sampleStart < fed) {
+    if (sampleStart < fed) {
         // Overlaps audio already fed — typically right after a seek, which
         // lands on the keyframe before the requested position.
         const size_t skip = static_cast<size_t>(

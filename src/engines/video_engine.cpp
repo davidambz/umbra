@@ -23,6 +23,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstring>
 #include <stdexcept>
 
@@ -191,6 +192,14 @@ void VideoEngine::openSource(const std::string& path, int fpsCap) {
     }
     frameSize_ = Size{static_cast<int>(width), static_cast<int>(height)};
 
+    UINT32 rateNumerator = 0;
+    UINT32 rateDenominator = 0;
+    if (SUCCEEDED(MFGetAttributeRatio(currentType.Get(), MF_MT_FRAME_RATE, &rateNumerator,
+                                      &rateDenominator)) &&
+        rateNumerator > 0 && rateDenominator > 0) {
+        frameRate_ = static_cast<double>(rateNumerator) / rateDenominator;
+    }
+
     PROPVARIANT durationVar;
     PropVariantInit(&durationVar);
     double durationSeconds = 0.0;
@@ -242,9 +251,16 @@ void VideoEngine::tryOpenAudio() {
         audioWanted_ = false;  // a silent clip — nothing to ever retry
     } catch (const std::exception&) {
         // No output device right now, or a WASAPI hiccup — try again
-        // later rather than giving up on sound for the whole session.
-        audioRetryCooldownSeconds_ = kAudioRetryCooldownSeconds;
+        // later rather than giving up on sound for the whole session, but
+        // backing off: each attempt opens a source reader and activates a
+        // device synchronously on the render thread, so a machine that
+        // simply has no usable output shouldn't pay that every couple of
+        // seconds forever. A device being added or the default changing
+        // (AudioDeviceWatcher) resets the backoff and retries right away.
+        audioRetryCooldownSeconds_ = audioRetryBackoff_.nextDelaySeconds();
+        return;
     }
+    audioRetryBackoff_.reset();
 }
 
 void VideoEngine::setGain(float linearGain) {
@@ -268,17 +284,50 @@ void VideoEngine::setPaused(bool paused) {
     }
 }
 
-void VideoEngine::advance(double deltaSeconds) {
-    if (audioWanted_) {
-        if (audio_ != nullptr && audio_->failed()) {
-            audio_.reset();
-            audioRetryCooldownSeconds_ = kAudioRetryCooldownSeconds;
+void VideoEngine::maintainAudio(double deltaSeconds) {
+    if (!audioWanted_) {
+        return;
+    }
+    const AudioDeviceWatcher::Snapshot devices = AudioDeviceWatcher::instance().snapshot();
+    if (audio_ != nullptr && devices.defaultChanges != seenDevices_.defaultChanges) {
+        // The user picked a different default output — follow it, the same
+        // as every other app does, instead of staying on the old one until
+        // it happens to fail.
+        audio_.reset();
+        audioRetryCooldownSeconds_ = 0.0;
+    }
+    if (audio_ == nullptr && devices.anyChanges != seenDevices_.anyChanges) {
+        // A device appeared or changed state: worth retrying now rather
+        // than waiting out however long the backoff has grown.
+        audioRetryBackoff_.reset();
+        audioRetryCooldownSeconds_ = 0.0;
+    }
+    seenDevices_ = devices;
+
+    if (audio_ != nullptr && audio_->failed()) {
+        audio_.reset();
+        audioRetryCooldownSeconds_ = audioRetryBackoff_.nextDelaySeconds();
+    }
+    if (audio_ == nullptr) {
+        audioRetryCooldownSeconds_ -= deltaSeconds;
+        if (audioRetryCooldownSeconds_ <= 0.0) {
+            tryOpenAudio();
         }
-        if (audio_ == nullptr) {
-            audioRetryCooldownSeconds_ -= deltaSeconds;
-            if (audioRetryCooldownSeconds_ <= 0.0) {
-                tryOpenAudio();
-            }
+    }
+}
+
+void VideoEngine::advance(double deltaSeconds) {
+    maintainAudio(deltaSeconds);
+
+    // The clock and audio keep running even while video decoding is in
+    // its failure cooldown below — the soundtrack is independent of a
+    // broken stretch of video and shouldn't drain to silence with it.
+    resyncCooldownSeconds_ = std::max(0.0, resyncCooldownSeconds_ - deltaSeconds);
+    const bool frameDue = clock_.advance(deltaSeconds);
+    if (audio_ != nullptr) {
+        audio_->pump();
+        if (const auto audible = audio_->audibleTimelineSeconds()) {
+            clock_.syncTo(*audible);
         }
     }
 
@@ -293,14 +342,6 @@ void VideoEngine::advance(double deltaSeconds) {
         consecutiveDecodeFailures_ = 0;
     }
 
-    resyncCooldownSeconds_ = std::max(0.0, resyncCooldownSeconds_ - deltaSeconds);
-    const bool frameDue = clock_.advance(deltaSeconds);
-    if (audio_ != nullptr) {
-        audio_->pump();
-        if (const auto audible = audio_->audibleTimelineSeconds()) {
-            clock_.syncTo(*audible);
-        }
-    }
     if (!frameDue) {
         return;
     }
@@ -311,6 +352,8 @@ void VideoEngine::advance(double deltaSeconds) {
         decodeNextFrameSequential();
     }
 }
+
+void VideoEngine::followTimeline(double timelineSeconds) { clock_.syncTo(timelineSeconds); }
 
 void VideoEngine::recordDecodeFailure() {
     if (++consecutiveDecodeFailures_ >= kMaxConsecutiveDecodeFailures) {
@@ -352,7 +395,25 @@ bool VideoEngine::seekToStart() {
     return true;
 }
 
+int VideoEngine::readBudgetFor(double target) const {
+    // Enough reads to cover every source frame that became due since the
+    // last presentation — which depends on the clip's frame rate, the
+    // playback speed and how far apart (fps cap, late timer ticks) due
+    // frames are — plus a little slack, but capped so falling behind
+    // degrades into dropped frames rather than one long blocking burst.
+    const double mediaSinceLast = std::max(0.0, target - lastTargetSeconds_);
+    const int due = static_cast<int>(std::ceil(mediaSinceLast * frameRate_));
+    return std::clamp(due + 2, kMinReadsPerAdvance, kMaxReadsPerAdvance);
+}
+
 void VideoEngine::presentFrameForClock() {
+    if (clock_.loopCount() < videoLoop_) {
+        // The clock was pulled back across the loop point onto the audio
+        // (video had run slightly ahead) — hold the last frame until the
+        // audio wraps too, instead of seeking back to the start of the
+        // loop video is already in.
+        return;
+    }
     if (clock_.loopCount() != videoLoop_) {
         if (!seekToStart()) {
             return;
@@ -361,13 +422,21 @@ void VideoEngine::presentFrameForClock() {
         videoEndOfLoop_ = false;
         pendingSample_.Reset();
         lastPresentedSeconds_ = 0.0;
+        lastTargetSeconds_ = 0.0;
+        catchingUp_ = false;
     }
 
     const double target = clock_.positionSeconds();
+    // Right after a resync seek the reader restarts from the keyframe
+    // before target, possibly seconds earlier: give it the full budget
+    // until it has caught up, and don't seek again in the meantime.
+    const int budget = catchingUp_ ? kMaxReadsPerAdvance : readBudgetFor(target);
+    lastTargetSeconds_ = target;
+
     Microsoft::WRL::ComPtr<IMFSample> latest;
     for (int reads = 0; !videoEndOfLoop_;) {
         if (pendingSample_ == nullptr) {
-            if (reads++ >= kMaxReadsPerAdvance) {
+            if (reads++ >= budget) {
                 break;
             }
             DWORD flags = 0;
@@ -394,8 +463,11 @@ void VideoEngine::presentFrameForClock() {
             pendingSampleSeconds_ = static_cast<double>(timestamp) / 10'000'000.0;
         }
         if (pendingSampleSeconds_ > target) {
+            catchingUp_ = false;
             break;  // not due yet — keep it for a later advance()
         }
+        // Only the newest due frame is uploaded; anything older is just
+        // decoded past.
         lastPresentedSeconds_ = pendingSampleSeconds_;
         latest = std::move(pendingSample_);
     }
@@ -405,14 +477,13 @@ void VideoEngine::presentFrameForClock() {
     }
 
     // Still well behind after this advance's read budget: decoding can't
-    // keep up in real time. Jump to where the clock is (the reader lands
-    // on the keyframe before it) instead of falling further behind the
-    // audio on every advance.
-    if (!videoEndOfLoop_ && pendingSample_ == nullptr && resyncCooldownSeconds_ <= 0.0) {
-        // Nothing pending means the read budget ran out mid catch-up.
-        if (lastPresentedSeconds_ < target - kResyncThresholdSeconds && seekVideoTo(target)) {
-            resyncCooldownSeconds_ = kResyncCooldownSeconds;
-        }
+    // keep up in real time. Jump to where the clock is instead of falling
+    // further behind the audio on every advance.
+    if (!videoEndOfLoop_ && !catchingUp_ && pendingSample_ == nullptr &&
+        resyncCooldownSeconds_ <= 0.0 && lastPresentedSeconds_ < target - kResyncThresholdSeconds &&
+        seekVideoTo(target)) {
+        catchingUp_ = true;
+        resyncCooldownSeconds_ = kResyncCooldownSeconds;
     }
 }
 
@@ -437,14 +508,45 @@ void VideoEngine::decodeNextFrameSequential() {
     }
 }
 
+void VideoEngine::uploadSystemMemoryFrame(IMFSample* sample) {
+    Microsoft::WRL::ComPtr<IMFMediaBuffer> buffer;
+    if (FAILED(sample->ConvertToContiguousBuffer(&buffer))) {
+        return;
+    }
+    BYTE* data = nullptr;
+    DWORD length = 0;
+    if (FAILED(buffer->Lock(&data, nullptr, &length))) {
+        return;
+    }
+    const UINT stride = static_cast<UINT>(frameSize_.width) * 4;
+    if (length >= stride * static_cast<UINT>(frameSize_.height)) {
+        context_->UpdateSubresource(texture_.Get(), 0, nullptr, data, stride, 0);
+        if (frameView_ == nullptr) {
+            device_->CreateShaderResourceView(texture_.Get(), nullptr, &frameView_);
+        }
+    }
+    buffer->Unlock();
+}
+
 void VideoEngine::uploadFrame(IMFSample* sample) {
     if (gpuDecode_) {
         Microsoft::WRL::ComPtr<IMFMediaBuffer> gpuBuffer;
         Microsoft::WRL::ComPtr<IMFDXGIBuffer> dxgiBuffer;
         Microsoft::WRL::ComPtr<ID3D11Texture2D> decoded;
         UINT subresource = 0;
-        if (FAILED(sample->GetBufferByIndex(0, &gpuBuffer)) || FAILED(gpuBuffer.As(&dxgiBuffer)) ||
-            FAILED(dxgiBuffer->GetResource(IID_PPV_ARGS(&decoded))) ||
+        if (FAILED(sample->GetBufferByIndex(0, &gpuBuffer))) {
+            return;
+        }
+        if (FAILED(gpuBuffer.As(&dxgiBuffer))) {
+            // Some decoder/driver combinations hand back system-memory
+            // samples even with a D3D manager attached. texture_ is
+            // DEFAULT usage here (no Map), so upload the bytes instead of
+            // silently dropping every frame and leaving the wallpaper
+            // blank.
+            uploadSystemMemoryFrame(sample);
+            return;
+        }
+        if (FAILED(dxgiBuffer->GetResource(IID_PPV_ARGS(&decoded))) ||
             FAILED(dxgiBuffer->GetSubresourceIndex(&subresource))) {
             return;
         }

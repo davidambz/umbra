@@ -25,7 +25,9 @@
 #include <string>
 
 #include "engines/audio_controls.h"
+#include "engines/audio_device_watcher.h"
 #include "engines/playback_clock.h"
+#include "engines/retry_backoff.h"
 #include "engines/video_audio_track.h"
 #include "engines/wallpaper_engine.h"
 #include "render/fit_rect.h"
@@ -90,6 +92,13 @@ class VideoEngine : public IWallpaperEngine, private IAudioGainSink {
     // rather than resampled, so its pitch stays put.
     void setSpeed(double speed);
 
+    // For a mirrored monitor (Settings::syncMonitors) playing the same
+    // clip without audio of its own: re-anchors this engine onto the
+    // primary's timeline so the mirrors don't drift from it.
+    double timelineSeconds() const { return clock_.timelineSeconds(); }
+    double durationSeconds() const { return durationSeconds_; }
+    void followTimeline(double timelineSeconds);
+
    private:
     void openSource(const std::string& path, int fpsCap);
     // Opens reader_ with Media Foundation decoding straight into textures
@@ -99,6 +108,9 @@ class VideoEngine : public IWallpaperEngine, private IAudioGainSink {
     void openCpuReader(const std::string& path);
     void createTexture();
     void tryOpenAudio();
+    void maintainAudio(double deltaSeconds);
+    int readBudgetFor(double target) const;
+    void uploadSystemMemoryFrame(IMFSample* sample);
     // Shows the latest frame whose timestamp is at or before the clock's
     // current media time, seeking back to the start when the clock has
     // moved on to a new loop.
@@ -118,13 +130,12 @@ class VideoEngine : public IWallpaperEngine, private IAudioGainSink {
 
     static constexpr int kMaxConsecutiveDecodeFailures = 5;
     static constexpr double kRetryCooldownSeconds = 5.0;
-    // How long to wait before reopening audio after its output device
-    // failed (e.g. headphones unplugged) or none was available.
-    static constexpr double kAudioRetryCooldownSeconds = 2.0;
-    // Upper bound on video samples read in one advance() while catching
-    // up, so falling behind degrades into dropped frames rather than one
-    // long blocking decode burst that freezes every monitor's render.
-    static constexpr int kMaxReadsPerAdvance = 4;
+    // Bounds on video samples read in one advance() (see readBudgetFor()):
+    // the lower one leaves slack for jitter, the upper one keeps falling
+    // behind from turning into one long blocking decode burst that freezes
+    // every monitor's render.
+    static constexpr int kMinReadsPerAdvance = 4;
+    static constexpr int kMaxReadsPerAdvance = 32;
     // If video is still this far behind the clock after that many reads
     // (decoding slower than real time — e.g. the CPU fallback path on a
     // high-resolution clip), jump straight to the clock's position rather
@@ -161,11 +172,21 @@ class VideoEngine : public IWallpaperEngine, private IAudioGainSink {
     double pendingSampleSeconds_ = 0.0;
     // Timestamp of the frame currently on screen, for the resync check.
     double lastPresentedSeconds_ = 0.0;
+    // Clock position at the previous presentFrameForClock(), for sizing
+    // the next one's read budget.
+    double lastTargetSeconds_ = 0.0;
+    // Set by a resync seek until the reader has decoded its way back up
+    // to the clock.
+    bool catchingUp_ = false;
+    // From MF_MT_FRAME_RATE; 60 if the stream doesn't say.
+    double frameRate_ = 60.0;
     bool videoEndOfLoop_ = false;
 
     bool audioWanted_ = false;
     std::unique_ptr<VideoAudioTrack> audio_;
     double audioRetryCooldownSeconds_ = 0.0;
+    RetryBackoff audioRetryBackoff_{2.0, 60.0};
+    AudioDeviceWatcher::Snapshot seenDevices_ = AudioDeviceWatcher::instance().snapshot();
     float gain_ = 1.0f;
     bool paused_ = false;
     AudioControls audioControls_{*this};

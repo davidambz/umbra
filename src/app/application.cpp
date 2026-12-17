@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <future>
 #include <memory>
 #include <thread>
@@ -612,7 +613,25 @@ void Application::onTick() {
     applyRenderPolicies();
     advancePlaylistRotations(kTickIntervalSeconds);
 
+    // With Sync monitors on, only the primary plays audio and its video is
+    // slaved to that audio; the mirrors run on summed timer ticks, which
+    // drift from real time. Advance the primary first so each mirror can
+    // re-anchor onto its timeline in the same tick.
+    std::vector<MonitorHost*> hosts;
+    hosts.reserve(monitorHosts_.size());
     for (auto& host : monitorHosts_) {
+        if (host->audioEnabled) {
+            hosts.push_back(host.get());
+        }
+    }
+    for (auto& host : monitorHosts_) {
+        if (!host->audioEnabled) {
+            hosts.push_back(host.get());
+        }
+    }
+    const VideoEngine* syncLeader = nullptr;
+
+    for (MonitorHost* host : hosts) {
         if (host->webEngine != nullptr) {
             if (host->webEngine->hasFailed() && !host->webEngineFailureReported) {
                 host->webEngineFailureReported = true;
@@ -654,6 +673,15 @@ void Application::onTick() {
         }
 
         host->engine->advance(gate.elapsedSeconds);
+        if (settings_.syncMonitors) {
+            auto* video = dynamic_cast<VideoEngine*>(host->engine.get());
+            if (video != nullptr && host->audioEnabled && syncLeader == nullptr) {
+                syncLeader = video;
+            } else if (video != nullptr && !host->audioEnabled && syncLeader != nullptr &&
+                       std::abs(video->durationSeconds() - syncLeader->durationSeconds()) < 1e-3) {
+                video->followTimeline(syncLeader->timelineSeconds());
+            }
+        }
         const bool presented =
             host->compositor->draw(host->engine->currentFrame(), host->engine->frameSize());
         if (!presented) {

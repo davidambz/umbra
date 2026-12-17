@@ -93,6 +93,7 @@ add_library(umbra_core
     src/engines/playback_clock.cpp
     src/engines/time_stretcher.cpp
     src/engines/audio_controls.cpp
+    src/engines/retry_backoff.cpp
     src/engines/frame_scheduler.cpp
     src/power/power_state.cpp
     src/power/power_watcher.cpp
@@ -124,6 +125,7 @@ if(WIN32)
         src/engines/win32_text.cpp
         src/engines/video_engine.cpp
         src/engines/video_audio_track.cpp
+        src/engines/audio_device_watcher.cpp
         src/engines/image_engine.cpp
         src/engines/web_engine.cpp
         src/power/win32_power_api.cpp

@@ -102,12 +102,18 @@ class VideoAudioTrack {
 
    private:
     void openReader(const std::wstring& path);
+    // Back to the start of the stream for the next loop (see .cpp for why
+    // this reopens instead of seeking).
+    void rewindReader();
     void openDevice();
     bool seekReaderTo(double localSeconds);
     // Decodes one more chunk of source audio into stretcher_. Returns
     // false if nothing could be fed (decode failure).
     bool feedSource();
+    // Marks the current loop's source audio as done; feedSource() then
+    // pads silence to the loop boundary and seeks back to the start.
     void finishLoop();
+    bool padTowardLoopEnd();
     long long absoluteFramesFed() const;
     long long loopEndFrame() const;
 
@@ -122,11 +128,17 @@ class VideoAudioTrack {
     int sampleRate_ = 0;
     int channels_ = 0;
     UINT32 bufferFrames_ = 0;
+    std::wstring path_;
     double clipDurationSeconds_;
     // Absolute timeline frame the first stretcher_ input frame sits at.
     long long baseFrame_ = 0;
     long long loopIndex_ = 0;
     std::optional<TimeStretcher> stretcher_;
+    // A decoded sample still waiting for the silence before it (a gap in
+    // the stream) to be padded out, and its timestamp.
+    Microsoft::WRL::ComPtr<IMFSample> heldSample_;
+    LONGLONG heldTimestamp_ = 0;
+    bool paddingToLoopEnd_ = false;
     std::vector<float> scratch_;
 
     float gain_ = 1.0f;

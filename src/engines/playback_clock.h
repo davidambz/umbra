@@ -44,13 +44,18 @@ class PlaybackClock {
     double speed() const { return speed_; }
 
     // Re-anchors playback onto an external master clock — VideoEngine's
-    // audio output, once it's playing (#119), so video follows what's
-    // actually audible instead of drifting against it. masterTimelineSeconds is
-    // monotonic media time since playback started (it keeps counting up
-    // across loops: loopCount() and positionSeconds() are derived from
-    // it). Never moves playback backwards — a timeline behind the current
-    // one (e.g. audio still filling its buffer) is ignored, and the clock
-    // keeps its own, slightly-ahead position until the master catches up.
+    // audio output once it's playing (#119), or a mirrored monitor
+    // following the primary — so video follows what's actually audible
+    // instead of drifting against it. masterTimelineSeconds is monotonic
+    // media time since playback started (it keeps counting up across
+    // loops: loopCount() and positionSeconds() are derived from it).
+    //
+    // Moves in either direction: this clock advances by the caller's
+    // nominal tick time, which can run ahead of the master (timer ticks
+    // shorter than assumed, an audio underrun), and a forward-only sync
+    // would let that lead build up for the rest of the session. A
+    // master behind the clock just holds video on its current frame
+    // until the master catches up.
     void syncTo(double masterTimelineSeconds);
 
     // Media time within the current loop, in [0, durationSeconds).

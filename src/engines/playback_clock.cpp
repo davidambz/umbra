@@ -60,7 +60,7 @@ void PlaybackClock::setSpeed(double speed) {
 
 void PlaybackClock::syncTo(double masterTimelineSeconds) {
     if (durationSeconds_ <= 0.0 || !std::isfinite(masterTimelineSeconds) ||
-        masterTimelineSeconds <= timelineSeconds()) {
+        masterTimelineSeconds < 0.0) {
         return;
     }
     const double loops = std::floor(masterTimelineSeconds / durationSeconds_);
