@@ -30,6 +30,7 @@
 #include "app/render_policy.h"
 #include "app/render_tick.h"
 #include "app/tray_strings.h"
+#include "engines/audio_controls.h"
 #include "engines/image_engine.h"
 #include "engines/thumbnail_generator.h"
 #include "engines/video_engine.h"
@@ -261,6 +262,16 @@ class MonitorHost {
 
     bool paused = false;
     bool webPauseApplied = false;
+    // Same idea as webPauseApplied, for `engine` — only VideoEngine
+    // actually acts on it (its audio keeps playing on its own clock
+    // otherwise, #119), but it's pushed through IWallpaperEngine so this
+    // doesn't need to know which engine it's holding.
+    bool enginePauseApplied = false;
+    // False on a mirrored secondary monitor while Settings::syncMonitors
+    // is on: every monitor then plays the same video, and letting each one
+    // output its soundtrack would play it several times over, slightly
+    // out of step with itself.
+    bool audioEnabled = true;
     // Set once a failed WebEngine has already triggered its one MessageBoxW
     // (Application::onTick()) — otherwise every tick would re-show it for
     // as long as this host lives.
@@ -309,12 +320,23 @@ void createEngineForHost(MonitorHost& host, const std::filesystem::path& content
         // the monitor's (#117).
         host.compositor = std::make_unique<Compositor>(*host.renderSurface, FitMode::Cover);
         if (type == WallpaperType::Video) {
-            host.engine = std::make_unique<VideoEngine>(host.renderSurface->device(),
-                                                        contentPath.string(), host.fpsCap);
+            auto video = std::make_unique<VideoEngine>(
+                host.renderSurface->device(), contentPath.string(), host.fpsCap, host.audioEnabled);
+            if (host.profile != nullptr) {
+                video->setVolume(volumePercentToLinearGain(host.profile->volume));
+                video->setMuted(host.profile->muted);
+                video->setSpeed(host.profile->playbackSpeed);
+            }
+            host.engine = std::move(video);
         } else {
             host.engine =
                 std::make_unique<ImageEngine>(host.renderSurface->device(), contentPath.string());
         }
+        // A host can get a fresh engine while already paused (a playlist
+        // entry or reassignment during a fullscreen game) — it has to
+        // start out paused too, not wait for the next policy change.
+        host.engine->setPaused(host.paused);
+        host.enginePauseApplied = host.paused;
     }
 }
 
@@ -675,6 +697,7 @@ bool Application::rebuildHostEngine(MonitorHost& host, const std::filesystem::pa
         host.compositor.reset();
         host.renderSurface.reset();
         host.webPauseApplied = false;
+        host.enginePauseApplied = false;
         createEngineForHost(host, contentPath, type);
         return true;
     } catch (const std::exception&) {
@@ -748,6 +771,10 @@ void Application::applyRenderPolicies() {
         if (host->webEngine != nullptr && host->paused != host->webPauseApplied) {
             host->webEngine->setPaused(host->paused);
             host->webPauseApplied = host->paused;
+        }
+        if (host->engine != nullptr && host->paused != host->enginePauseApplied) {
+            host->engine->setPaused(host->paused);
+            host->enginePauseApplied = host->paused;
         }
     }
 }
@@ -831,6 +858,7 @@ void Application::rebuildMonitorHostsFromCurrentMonitorList() {
         host->monitor = assignment.monitor;
         host->profile = assignment.profile;
         host->fpsCap = assignment.profile->fpsCap;
+        host->audioEnabled = !settings_.syncMonitors || assignment.monitor.isPrimary;
 
         host->window = CreateWindowExW(WS_EX_NOACTIVATE, kRenderWindowClassName, L"", WS_POPUP,
                                        assignment.monitor.x, assignment.monitor.y,

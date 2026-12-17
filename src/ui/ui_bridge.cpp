@@ -147,10 +147,14 @@ json assignmentToJson(const WallpaperProfile* profile) {
                     {"playlist", json{{"wallpaperIds", wallpaperIds},
                                       {"intervalSeconds", profile->playlistIntervalSeconds},
                                       {"mode", toString(profile->playlistMode)}}},
-                    {"fpsCap", profile->fpsCap}};
+                    {"fpsCap", profile->fpsCap},
+                    {"volume", profile->volume},
+                    {"muted", profile->muted},
+                    {"playbackSpeed", profile->playbackSpeed}};
     }
-    return json{
-        {"kind", "single"}, {"wallpaperId", titleOf(profile->path)}, {"fpsCap", profile->fpsCap}};
+    return json{{"kind", "single"},          {"wallpaperId", titleOf(profile->path)},
+                {"fpsCap", profile->fpsCap}, {"volume", profile->volume},
+                {"muted", profile->muted},   {"playbackSpeed", profile->playbackSpeed}};
 }
 
 json settingsToJson(const Settings& settings) {
@@ -163,7 +167,9 @@ json settingsToJson(const Settings& settings) {
                 {"syncLockScreen", settings.syncLockScreen},
                 {"syncMonitors", settings.syncMonitors},
                 {"themeOverride", settings.themeOverride},
-                {"languageOverride", settings.languageOverride}};
+                {"languageOverride", settings.languageOverride},
+                {"defaultVolume", settings.defaultVolume},
+                {"defaultMuted", settings.defaultMuted}};
 }
 
 json updateCheckResultToJson(const UpdateCheckResult& result) {
@@ -264,6 +270,63 @@ std::string importErrorMessage(ImportError error, const std::string& title) {
     return "Import failed.";
 }
 
+// The playback fields assignSingle/assignPlaylist share. volume/muted/
+// playbackSpeed are optional (an older settings-ui build doesn't send
+// them) and fall back to the dialog's remembered defaults / normal speed,
+// but whatever *is* sent is range-checked here rather than trusted (#120/
+// #121): unlike fpsCap's long-standing unchecked .get<int>(), a negative
+// volume or a zero/negative speed would reach the audio pipeline and the
+// decoder clock as-is.
+struct PlaybackParams {
+    int fpsCap = 60;
+    int volume = kMaxVolume;
+    bool muted = false;
+    double playbackSpeed = 1.0;
+};
+
+PlaybackParams parsePlaybackParams(const json& params, const Settings& settings) {
+    PlaybackParams result;
+    result.fpsCap = params.at("fpsCap").get<int>();
+    result.volume = settings.defaultVolume;
+    result.muted = settings.defaultMuted;
+
+    if (params.contains("volume")) {
+        const json& volume = params.at("volume");
+        // is_number_integer, not just is_number: .get<int>() would
+        // silently truncate a fractional 50.9 instead of rejecting it.
+        if (!volume.is_number_integer() || !isValidVolume(volume.get<int>())) {
+            throw std::invalid_argument("volume must be an integer from 0 to 100");
+        }
+        result.volume = volume.get<int>();
+    }
+    if (params.contains("muted")) {
+        result.muted = params.at("muted").get<bool>();
+    }
+    if (params.contains("playbackSpeed")) {
+        const json& speed = params.at("playbackSpeed");
+        if (!speed.is_number() || !isValidPlaybackSpeed(speed.get<double>())) {
+            throw std::invalid_argument("playbackSpeed must be between 0.25 and 2");
+        }
+        result.playbackSpeed = speed.get<double>();
+    }
+    return result;
+}
+
+void applyPlaybackParams(WallpaperProfile& profile, const PlaybackParams& playback) {
+    profile.fpsCap = playback.fpsCap;
+    profile.volume = playback.volume;
+    profile.muted = playback.muted;
+    profile.playbackSpeed = playback.playbackSpeed;
+}
+
+// The assign dialog seeds its volume slider for a not-yet-assigned monitor
+// from these (#120), so the last value the user actually saved is what
+// they're offered next time rather than a fixed 100%.
+void rememberPlaybackDefaults(Settings& settings, const PlaybackParams& playback) {
+    settings.defaultVolume = playback.volume;
+    settings.defaultMuted = playback.muted;
+}
+
 }  // namespace
 
 UiBridge::UiBridge(IUiBridgeHost& host) : host_(host) {}
@@ -337,7 +400,7 @@ std::string UiBridge::handleRequest(const std::string& rawRequestJson) {
         } else if (method == "assignSingle") {
             const std::string monitorId = params.at("monitorId").get<std::string>();
             const std::string wallpaperId = params.at("wallpaperId").get<std::string>();
-            const int fpsCap = params.at("fpsCap").get<int>();
+            const PlaybackParams playback = parsePlaybackParams(params, host_.settings());
 
             const auto monitors = host_.monitors();
             requireKnownMonitorId(monitors, monitorId);
@@ -351,7 +414,8 @@ std::string UiBridge::handleRequest(const std::string& rawRequestJson) {
             WallpaperProfile profile;
             profile.path = entry.path.string();
             profile.type = entry.type;
-            profile.fpsCap = fpsCap;
+            applyPlaybackParams(profile, playback);
+            rememberPlaybackDefaults(host_.settings(), playback);
 
             if (host_.settings().syncMonitors) {
                 applyProfileToEveryMonitor(host_.settings(), profile, monitors);
@@ -365,7 +429,7 @@ std::string UiBridge::handleRequest(const std::string& rawRequestJson) {
         } else if (method == "assignPlaylist") {
             const std::string monitorId = params.at("monitorId").get<std::string>();
             const json playlistJson = params.at("playlist");
-            const int fpsCap = params.at("fpsCap").get<int>();
+            const PlaybackParams playback = parsePlaybackParams(params, host_.settings());
 
             const auto monitors = host_.monitors();
             requireKnownMonitorId(monitors, monitorId);
@@ -391,10 +455,11 @@ std::string UiBridge::handleRequest(const std::string& rawRequestJson) {
             WallpaperProfile profile;
             profile.path = playlistPaths.front();
             profile.type = firstType;
-            profile.fpsCap = fpsCap;
+            applyPlaybackParams(profile, playback);
             profile.playlistPaths = std::move(playlistPaths);
             profile.playlistIntervalSeconds = intervalSeconds;
             profile.playlistMode = mode;
+            rememberPlaybackDefaults(host_.settings(), playback);
 
             if (host_.settings().syncMonitors) {
                 applyProfileToEveryMonitor(host_.settings(), profile, monitors);

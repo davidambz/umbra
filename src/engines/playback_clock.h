@@ -31,17 +31,41 @@ class PlaybackClock {
     // uncapped: every advance() call is due a new frame.
     explicit PlaybackClock(double durationSeconds, int fpsCap = 60);
 
-    // Advances playback time by deltaSeconds, looping position as needed.
-    // Returns true if enough time has accumulated since the last frame
-    // that was due (per fpsCap) that the caller should decode a new one.
+    // Advances playback time by deltaSeconds * speed(), looping position
+    // as needed. Returns true if enough wall-clock time (deltaSeconds
+    // itself, not speed-scaled — the fps cap limits how often frames are
+    // drawn, not how much media time they cover) has accumulated since
+    // the last due frame that the caller should decode a new one.
     bool advance(double deltaSeconds);
 
+    // Playback speed multiplier (#121), clamped to
+    // [kMinPlaybackSpeed, kMaxPlaybackSpeed]; NaN is ignored.
+    void setSpeed(double speed);
+    double speed() const { return speed_; }
+
+    // Re-anchors playback onto an external master clock — VideoEngine's
+    // audio output, once it's playing (#119), so video follows what's
+    // actually audible instead of drifting against it. masterTimelineSeconds is
+    // monotonic media time since playback started (it keeps counting up
+    // across loops: loopCount() and positionSeconds() are derived from
+    // it). Never moves playback backwards — a timeline behind the current
+    // one (e.g. audio still filling its buffer) is ignored, and the clock
+    // keeps its own, slightly-ahead position until the master catches up.
+    void syncTo(double masterTimelineSeconds);
+
+    // Media time within the current loop, in [0, durationSeconds).
     double positionSeconds() const { return position_; }
+    // How many times playback has wrapped back to the start.
+    long long loopCount() const { return loopCount_; }
+    // loopCount() * durationSeconds + positionSeconds().
+    double timelineSeconds() const;
 
    private:
     double durationSeconds_;
     double frameIntervalSeconds_;
+    double speed_ = 1.0;
     double position_ = 0.0;
+    long long loopCount_ = 0;
     double sinceLastFrame_ = 0.0;
 };
 

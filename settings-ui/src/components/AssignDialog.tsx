@@ -8,6 +8,15 @@ import { handleRadioGroupKeyDown } from "../radioGroupNav";
 import { MonitorPickerOption } from "./MonitorPickerOption";
 import { Toggle } from "./Toggle";
 import { WallpaperSelect } from "./WallpaperSelect";
+import { MutedIcon, VolumeIcon } from "./icons";
+import {
+  DEFAULT_PLAYBACK_SPEED,
+  SPEED_SLIDER_MAX,
+  SPEED_SLIDER_MIN,
+  formatSpeed,
+  sliderPositionToSpeed,
+  speedToSliderPosition,
+} from "../playback";
 import { useI18n } from "../i18n/I18nContext";
 import styles from "./AssignDialog.module.css";
 
@@ -37,6 +46,11 @@ interface AssignDialogProps {
    * always reflects and writes the same setting the Settings tab's own toggle does. */
   syncMonitors: boolean;
   onSyncMonitorsChange: (checked: boolean) => void;
+  /** Settings' defaultVolume/defaultMuted — where the volume control starts for a monitor
+   * that has no assignment yet (#120). The native side updates them on every save, so this
+   * is effectively "whatever the user last picked". */
+  defaultVolume: number;
+  defaultMuted: boolean;
   onClose: () => void;
   /** Resolves to whether the save actually succeeded — the dialog stays open on failure. */
   onSave: (monitorId: string, assignment: MonitorAssignment) => Promise<boolean>;
@@ -62,6 +76,30 @@ function fpsCapFor(assignment: MonitorAssignment | undefined): number {
   return assignment && assignment.kind !== "none" ? assignment.fpsCap : DEFAULT_FPS_CAP;
 }
 
+interface AudioState {
+  volume: number;
+  muted: boolean;
+  playbackSpeed: number;
+}
+
+// `?? fallback` per field rather than trusting the assignment: one saved
+// by an older build (or the dev mock's persisted state) may predate these
+// fields.
+function audioStateFor(
+  assignment: MonitorAssignment | undefined,
+  defaultVolume: number,
+  defaultMuted: boolean,
+): AudioState {
+  if (!assignment || assignment.kind === "none") {
+    return { volume: defaultVolume, muted: defaultMuted, playbackSpeed: DEFAULT_PLAYBACK_SPEED };
+  }
+  return {
+    volume: assignment.volume ?? defaultVolume,
+    muted: assignment.muted ?? defaultMuted,
+    playbackSpeed: assignment.playbackSpeed ?? DEFAULT_PLAYBACK_SPEED,
+  };
+}
+
 export function AssignDialog({
   monitors,
   initialMonitorId,
@@ -73,6 +111,8 @@ export function AssignDialog({
   initialWallpaperId: presetWallpaperId,
   syncMonitors,
   onSyncMonitorsChange,
+  defaultVolume,
+  defaultMuted,
   onClose,
   onSave,
 }: AssignDialogProps) {
@@ -87,6 +127,9 @@ export function AssignDialog({
     initialPlaylist(initialAssignment, library),
   );
   const [fpsCap, setFpsCap] = useState(fpsCapFor(initialAssignment));
+  const [audio, setAudio] = useState<AudioState>(() =>
+    audioStateFor(initialAssignment, defaultVolume, defaultMuted),
+  );
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState(false);
 
@@ -99,6 +142,7 @@ export function AssignDialog({
     setMonitorId(id);
     if (!monitorSelectable) return;
     setFpsCap(fpsCapFor(assignments[id]));
+    setAudio(audioStateFor(assignments[id], defaultVolume, defaultMuted));
   }
 
   // Ignored while a save is in flight — otherwise closing mid-save
@@ -114,10 +158,10 @@ export function AssignDialog({
       next = { kind: "none" };
     } else if (mode === "single") {
       if (!wallpaperId) return;
-      next = { kind: "single", wallpaperId, fpsCap };
+      next = { kind: "single", wallpaperId, fpsCap, ...audio };
     } else {
       if (playlist.wallpaperIds.length === 0) return;
-      next = { kind: "playlist", playlist, fpsCap };
+      next = { kind: "playlist", playlist, fpsCap, ...audio };
     }
 
     setSaving(true);
@@ -137,6 +181,14 @@ export function AssignDialog({
   // just picked from the library.
   const pendingPreviewItem =
     mode === "single" ? library.find((item) => item.id === wallpaperId) : undefined;
+
+  // Volume and speed only mean anything for video — hidden for an
+  // image/web-only choice (their values are still saved unchanged, so
+  // switching back to a video doesn't lose them).
+  const isVideo = (id: string) => library.some((item) => item.id === id && item.type === "video");
+  const showVideoControls =
+    (mode === "single" && isVideo(wallpaperId)) ||
+    (mode === "playlist" && playlist.wallpaperIds.some(isVideo));
 
   const selectedMonitorIndex = monitors.findIndex((monitor) => monitor.id === monitorId);
   const label = t.monitorGrid.displayLabel(selectedMonitorIndex === -1 ? 1 : selectedMonitorIndex + 1);
@@ -272,6 +324,76 @@ export function AssignDialog({
                 {option}
               </button>
             ))}
+          </div>
+        </div>
+      )}
+
+      {showVideoControls && (
+        <div className={styles.sliderField}>
+          <span className={styles.fpsLabel} id="volume-label">
+            {t.assignDialog.volumeLabel}
+          </span>
+          <div className={styles.sliderRow}>
+            <button
+              type="button"
+              className={audio.muted ? styles.muteButtonActive : styles.muteButton}
+              aria-pressed={audio.muted}
+              aria-label={audio.muted ? t.assignDialog.unmute : t.assignDialog.mute}
+              title={audio.muted ? t.assignDialog.unmute : t.assignDialog.mute}
+              onClick={() => setAudio((prev) => ({ ...prev, muted: !prev.muted }))}
+            >
+              {audio.muted ? <MutedIcon /> : <VolumeIcon />}
+            </button>
+            <input
+              type="range"
+              className={audio.muted ? styles.sliderMuted : styles.slider}
+              min={0}
+              max={100}
+              step={1}
+              value={audio.volume}
+              aria-labelledby="volume-label"
+              aria-valuetext={`${audio.volume}%`}
+              onChange={(event) =>
+                setAudio((prev) => ({ ...prev, volume: Number(event.target.value) }))
+              }
+            />
+            <span className={styles.sliderValue}>{audio.volume}%</span>
+          </div>
+        </div>
+      )}
+
+      {showVideoControls && (
+        <div className={styles.sliderField}>
+          <span className={styles.fpsLabel} id="speed-label">
+            {t.assignDialog.playbackSpeedLabel}
+          </span>
+          <div className={styles.sliderRow}>
+            <input
+              type="range"
+              className={styles.slider}
+              min={SPEED_SLIDER_MIN}
+              max={SPEED_SLIDER_MAX}
+              step={1}
+              value={speedToSliderPosition(audio.playbackSpeed)}
+              list="speed-slider-center"
+              aria-labelledby="speed-label"
+              aria-valuetext={formatSpeed(audio.playbackSpeed)}
+              title={t.assignDialog.playbackSpeedResetHint}
+              onChange={(event) =>
+                setAudio((prev) => ({
+                  ...prev,
+                  playbackSpeed: sliderPositionToSpeed(Number(event.target.value)),
+                }))
+              }
+              onDoubleClick={() =>
+                setAudio((prev) => ({ ...prev, playbackSpeed: DEFAULT_PLAYBACK_SPEED }))
+              }
+            />
+            {/* A tick mark at the slider's center, where normal (1x) speed sits. */}
+            <datalist id="speed-slider-center">
+              <option value={0} />
+            </datalist>
+            <span className={styles.sliderValue}>{formatSpeed(audio.playbackSpeed)}</span>
           </div>
         </div>
       )}

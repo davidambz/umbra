@@ -181,3 +181,46 @@ TEST(Settings, SaveToFileOverwritesAnExistingFile) {
 
     std::filesystem::remove(path);
 }
+
+TEST(Settings, PlaybackFieldsRoundTripThroughJson) {
+    Settings settings;
+    settings.defaultVolume = 35;
+    settings.defaultMuted = true;
+    umbra::WallpaperProfile profile;
+    profile.path = "C:/wallpapers/rain.mp4";
+    profile.volume = 42;
+    profile.muted = true;
+    profile.playbackSpeed = 0.75;
+    settings.profiles.push_back(profile);
+
+    const Settings reloaded = Settings::loadFromString(settings.toJsonString());
+
+    EXPECT_EQ(reloaded.defaultVolume, 35);
+    EXPECT_TRUE(reloaded.defaultMuted);
+    ASSERT_EQ(reloaded.profiles.size(), 1u);
+    EXPECT_EQ(reloaded.profiles[0].volume, 42);
+    EXPECT_TRUE(reloaded.profiles[0].muted);
+    EXPECT_DOUBLE_EQ(reloaded.profiles[0].playbackSpeed, 0.75);
+}
+
+TEST(Settings, PlaybackFieldsDefaultWhenMissingFromAnOlderFile) {
+    const Settings settings = Settings::loadFromString(
+        R"({"profiles": [{"path": "C:/wallpapers/rain.mp4", "type": "video", "fpsCap": 30}]})");
+    EXPECT_EQ(settings.defaultVolume, 100);
+    EXPECT_FALSE(settings.defaultMuted);
+    ASSERT_EQ(settings.profiles.size(), 1u);
+    EXPECT_EQ(settings.profiles[0].volume, 100);
+    EXPECT_FALSE(settings.profiles[0].muted);
+    EXPECT_DOUBLE_EQ(settings.profiles[0].playbackSpeed, 1.0);
+}
+
+TEST(Settings, ClampsHandEditedOutOfRangePlaybackFields) {
+    const Settings settings = Settings::loadFromString(
+        R"({"defaultVolume": 400,
+            "profiles": [{"path": "C:/wallpapers/rain.mp4", "type": "video",
+                          "volume": -10, "playbackSpeed": 0}]})");
+    EXPECT_EQ(settings.defaultVolume, 100);
+    ASSERT_EQ(settings.profiles.size(), 1u);
+    EXPECT_EQ(settings.profiles[0].volume, 0);
+    EXPECT_DOUBLE_EQ(settings.profiles[0].playbackSpeed, 0.25);
+}

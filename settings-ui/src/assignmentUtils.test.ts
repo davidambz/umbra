@@ -6,6 +6,10 @@ import {
 } from "./assignmentUtils";
 import type { LibraryItem, MonitorAssignment } from "./types";
 
+// The playback fields every non-"none" assignment carries — irrelevant to
+// what these tests check, so kept out of each fixture's way.
+const AUDIO = { volume: 100, muted: false, playbackSpeed: 1 } as const;
+
 describe("scrubWallpaperFromAssignment", () => {
   it("leaves a none assignment untouched", () => {
     const assignment: MonitorAssignment = { kind: "none" };
@@ -13,12 +17,12 @@ describe("scrubWallpaperFromAssignment", () => {
   });
 
   it("clears a single assignment pointing at the removed id", () => {
-    const assignment: MonitorAssignment = { kind: "single", wallpaperId: "a", fpsCap: 30 };
+    const assignment: MonitorAssignment = { kind: "single", wallpaperId: "a", fpsCap: 30, ...AUDIO };
     expect(scrubWallpaperFromAssignment(assignment, "a")).toEqual({ kind: "none" });
   });
 
   it("leaves a single assignment pointing elsewhere untouched", () => {
-    const assignment: MonitorAssignment = { kind: "single", wallpaperId: "a", fpsCap: 30 };
+    const assignment: MonitorAssignment = { kind: "single", wallpaperId: "a", fpsCap: 30, ...AUDIO };
     expect(scrubWallpaperFromAssignment(assignment, "b")).toEqual(assignment);
   });
 
@@ -26,12 +30,12 @@ describe("scrubWallpaperFromAssignment", () => {
     const assignment: MonitorAssignment = {
       kind: "playlist",
       playlist: { wallpaperIds: ["a", "b"], intervalSeconds: 300, mode: "sequential" },
-      fpsCap: 30,
+      fpsCap: 30, ...AUDIO,
     };
     expect(scrubWallpaperFromAssignment(assignment, "a")).toEqual({
       kind: "playlist",
       playlist: { wallpaperIds: ["b"], intervalSeconds: 300, mode: "sequential" },
-      fpsCap: 30,
+      fpsCap: 30, ...AUDIO,
     });
   });
 
@@ -39,7 +43,7 @@ describe("scrubWallpaperFromAssignment", () => {
     const assignment: MonitorAssignment = {
       kind: "playlist",
       playlist: { wallpaperIds: ["a"], intervalSeconds: 300, mode: "sequential" },
-      fpsCap: 30,
+      fpsCap: 30, ...AUDIO,
     };
     expect(scrubWallpaperFromAssignment(assignment, "a")).toEqual({ kind: "none" });
   });
@@ -48,7 +52,7 @@ describe("scrubWallpaperFromAssignment", () => {
     const assignment: MonitorAssignment = {
       kind: "playlist",
       playlist: { wallpaperIds: ["a", "b"], intervalSeconds: 300, mode: "sequential" },
-      fpsCap: 30,
+      fpsCap: 30, ...AUDIO,
     };
     expect(scrubWallpaperFromAssignment(assignment, "z")).toEqual(assignment);
   });
@@ -57,7 +61,7 @@ describe("scrubWallpaperFromAssignment", () => {
 describe("findMonitorsReferencingWallpaper", () => {
   it("returns an empty list when no monitor references the wallpaper", () => {
     const assignments: Record<string, MonitorAssignment> = {
-      m1: { kind: "single", wallpaperId: "a", fpsCap: 30 },
+      m1: { kind: "single", wallpaperId: "a", fpsCap: 30, ...AUDIO },
       m2: { kind: "none" },
     };
     expect(findMonitorsReferencingWallpaper(assignments, "z")).toEqual([]);
@@ -65,8 +69,8 @@ describe("findMonitorsReferencingWallpaper", () => {
 
   it("finds a monitor with a matching single assignment", () => {
     const assignments: Record<string, MonitorAssignment> = {
-      m1: { kind: "single", wallpaperId: "a", fpsCap: 30 },
-      m2: { kind: "single", wallpaperId: "b", fpsCap: 30 },
+      m1: { kind: "single", wallpaperId: "a", fpsCap: 30, ...AUDIO },
+      m2: { kind: "single", wallpaperId: "b", fpsCap: 30, ...AUDIO },
     };
     expect(findMonitorsReferencingWallpaper(assignments, "a")).toEqual(["m1"]);
   });
@@ -76,7 +80,7 @@ describe("findMonitorsReferencingWallpaper", () => {
       m1: {
         kind: "playlist",
         playlist: { wallpaperIds: ["a", "b"], intervalSeconds: 300, mode: "sequential" },
-        fpsCap: 30,
+        fpsCap: 30, ...AUDIO,
       },
     };
     expect(findMonitorsReferencingWallpaper(assignments, "b")).toEqual(["m1"]);
@@ -84,11 +88,11 @@ describe("findMonitorsReferencingWallpaper", () => {
 
   it("finds every monitor referencing the wallpaper, not just the first", () => {
     const assignments: Record<string, MonitorAssignment> = {
-      m1: { kind: "single", wallpaperId: "a", fpsCap: 30 },
+      m1: { kind: "single", wallpaperId: "a", fpsCap: 30, ...AUDIO },
       m2: {
         kind: "playlist",
         playlist: { wallpaperIds: ["a"], intervalSeconds: 300, mode: "sequential" },
-        fpsCap: 30,
+        fpsCap: 30, ...AUDIO,
       },
       m3: { kind: "none" },
     };
@@ -100,12 +104,12 @@ describe("scrubStaleReferences", () => {
   const library: LibraryItem[] = [{ id: "a", title: "Alpha", type: "video" }];
 
   it("leaves a single assignment untouched when its id is still in the library", () => {
-    const assignment: MonitorAssignment = { kind: "single", wallpaperId: "a", fpsCap: 30 };
+    const assignment: MonitorAssignment = { kind: "single", wallpaperId: "a", fpsCap: 30, ...AUDIO };
     expect(scrubStaleReferences(assignment, library)).toEqual(assignment);
   });
 
   it("clears a single assignment whose id is no longer in the library", () => {
-    const assignment: MonitorAssignment = { kind: "single", wallpaperId: "gone", fpsCap: 30 };
+    const assignment: MonitorAssignment = { kind: "single", wallpaperId: "gone", fpsCap: 30, ...AUDIO };
     expect(scrubStaleReferences(assignment, library)).toEqual({ kind: "none" });
   });
 
@@ -113,12 +117,12 @@ describe("scrubStaleReferences", () => {
     const assignment: MonitorAssignment = {
       kind: "playlist",
       playlist: { wallpaperIds: ["a", "gone"], intervalSeconds: 300, mode: "sequential" },
-      fpsCap: 30,
+      fpsCap: 30, ...AUDIO,
     };
     expect(scrubStaleReferences(assignment, library)).toEqual({
       kind: "playlist",
       playlist: { wallpaperIds: ["a"], intervalSeconds: 300, mode: "sequential" },
-      fpsCap: 30,
+      fpsCap: 30, ...AUDIO,
     });
   });
 });

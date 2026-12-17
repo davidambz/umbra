@@ -5,6 +5,10 @@ import { WallpaperLibrary } from "./WallpaperLibrary";
 import { I18nProvider } from "../i18n/I18nProvider";
 import type { LibraryItem, MonitorAssignment, MonitorInfo } from "../types";
 
+// The playback fields every non-"none" assignment carries — irrelevant to
+// what these tests check, so kept out of each fixture's way.
+const AUDIO = { volume: 100, muted: false, playbackSpeed: 1 } as const;
+
 const library: LibraryItem[] = [{ id: "a", title: "Nebula Drift", type: "video" }];
 
 const monitors: MonitorInfo[] = [
@@ -28,7 +32,7 @@ function renderLibrary(assignments: Record<string, MonitorAssignment>, onQuickAs
 
 describe("WallpaperLibrary", () => {
   it("warns with the first display's 1-based index label", async () => {
-    renderLibrary({ m1: { kind: "single", wallpaperId: "a", fpsCap: 30 } });
+    renderLibrary({ m1: { kind: "single", wallpaperId: "a", fpsCap: 30, ...AUDIO } });
 
     await userEvent.click(screen.getByRole("button", { name: "Delete Nebula Drift" }));
 
@@ -36,7 +40,7 @@ describe("WallpaperLibrary", () => {
   });
 
   it("warns with a secondary display's 1-based index label", async () => {
-    renderLibrary({ m2: { kind: "single", wallpaperId: "a", fpsCap: 30 } });
+    renderLibrary({ m2: { kind: "single", wallpaperId: "a", fpsCap: 30, ...AUDIO } });
 
     await userEvent.click(screen.getByRole("button", { name: "Delete Nebula Drift" }));
 
@@ -47,8 +51,8 @@ describe("WallpaperLibrary", () => {
     // m2 listed before m1 here — the label order must still come out
     // Display 1, then Display 2, matching monitors' own order.
     renderLibrary({
-      m2: { kind: "single", wallpaperId: "a", fpsCap: 30 },
-      m1: { kind: "single", wallpaperId: "a", fpsCap: 30 },
+      m2: { kind: "single", wallpaperId: "a", fpsCap: 30, ...AUDIO },
+      m1: { kind: "single", wallpaperId: "a", fpsCap: 30, ...AUDIO },
     });
 
     await userEvent.click(screen.getByRole("button", { name: "Delete Nebula Drift" }));
@@ -59,7 +63,7 @@ describe("WallpaperLibrary", () => {
   });
 
   it("falls back to a generic label for a monitor id no longer in the current monitor list", async () => {
-    renderLibrary({ unplugged: { kind: "single", wallpaperId: "a", fpsCap: 30 } });
+    renderLibrary({ unplugged: { kind: "single", wallpaperId: "a", fpsCap: 30, ...AUDIO } });
 
     await userEvent.click(screen.getByRole("button", { name: "Delete Nebula Drift" }));
 

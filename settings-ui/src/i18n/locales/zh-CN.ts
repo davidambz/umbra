@@ -55,6 +55,11 @@ export const zhCN: Strings = {
     emptyLibraryHint: "请先将壁纸添加到素材库，然后再在此处分配。",
     wallpaperFieldLabel: "壁纸",
     fpsCapLabel: "帧率上限",
+    volumeLabel: "音量",
+    mute: "静音",
+    unmute: "取消静音",
+    playbackSpeedLabel: "播放速度",
+    playbackSpeedResetHint: "向左拖动减速，向右拖动加速。双击恢复为 1x。",
     saveError: "保存失败 — 请检查连接后重试。",
   },
   wallpaperSelect: {

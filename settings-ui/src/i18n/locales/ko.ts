@@ -56,6 +56,11 @@ export const ko: Strings = {
     emptyLibraryHint: "먼저 라이브러리에 배경화면을 추가한 다음 여기서 지정하세요.",
     wallpaperFieldLabel: "배경화면",
     fpsCapLabel: "FPS 제한",
+    volumeLabel: "볼륨",
+    mute: "음소거",
+    unmute: "음소거 해제",
+    playbackSpeedLabel: "재생 속도",
+    playbackSpeedResetHint: "왼쪽으로 끌면 느려지고 오른쪽으로 끌면 빨라집니다. 두 번 클릭하면 1x로 돌아갑니다.",
     saveError: "저장하지 못했습니다 — 연결을 확인한 후 다시 시도하세요.",
   },
   wallpaperSelect: {

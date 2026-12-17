@@ -182,6 +182,123 @@ TEST_F(UiBridgeTest, AssignSingleThenGetAssignmentRoundTrips) {
     EXPECT_EQ(assignment["fpsCap"], 30);
 }
 
+TEST_F(UiBridgeTest, AssignSinglePersistsVolumeMuteAndSpeed) {
+    host_->nextPickResult_ = writeSourceFile("rain.mp4", "fake video").string();
+    call("importWallpaper", {{"title", "Rainy Day"}, {"type", "video"}});
+
+    const json response = call("assignSingle", {{"monitorId", "primary"},
+                                                {"wallpaperId", "Rainy Day"},
+                                                {"fpsCap", 30},
+                                                {"volume", 40},
+                                                {"muted", true},
+                                                {"playbackSpeed", 1.5}});
+    ASSERT_TRUE(response.contains("result")) << response.dump();
+
+    ASSERT_EQ(host_->settings_.profiles.size(), 1u);
+    EXPECT_EQ(host_->settings_.profiles[0].volume, 40);
+    EXPECT_TRUE(host_->settings_.profiles[0].muted);
+    EXPECT_DOUBLE_EQ(host_->settings_.profiles[0].playbackSpeed, 1.5);
+
+    const json assignment = call("getAssignment", {{"monitorId", "primary"}})["result"];
+    EXPECT_EQ(assignment["volume"], 40);
+    EXPECT_EQ(assignment["muted"], true);
+    EXPECT_DOUBLE_EQ(assignment["playbackSpeed"].get<double>(), 1.5);
+}
+
+TEST_F(UiBridgeTest, AssignSingleRemembersTheLastSavedVolumeAsTheDialogDefault) {
+    host_->nextPickResult_ = writeSourceFile("rain.mp4", "fake video").string();
+    call("importWallpaper", {{"title", "Rainy Day"}, {"type", "video"}});
+
+    call("assignSingle", {{"monitorId", "primary"},
+                          {"wallpaperId", "Rainy Day"},
+                          {"fpsCap", 30},
+                          {"volume", 25},
+                          {"muted", true}});
+
+    const json settings = call("getSettings")["result"];
+    EXPECT_EQ(settings["defaultVolume"], 25);
+    EXPECT_EQ(settings["defaultMuted"], true);
+}
+
+TEST_F(UiBridgeTest, AssignSingleWithoutPlaybackFieldsFallsBackToTheRememberedDefaults) {
+    host_->nextPickResult_ = writeSourceFile("rain.mp4", "fake video").string();
+    call("importWallpaper", {{"title", "Rainy Day"}, {"type", "video"}});
+    host_->settings_.defaultVolume = 60;
+    host_->settings_.defaultMuted = true;
+
+    call("assignSingle", {{"monitorId", "primary"}, {"wallpaperId", "Rainy Day"}, {"fpsCap", 30}});
+
+    ASSERT_EQ(host_->settings_.profiles.size(), 1u);
+    EXPECT_EQ(host_->settings_.profiles[0].volume, 60);
+    EXPECT_TRUE(host_->settings_.profiles[0].muted);
+    EXPECT_DOUBLE_EQ(host_->settings_.profiles[0].playbackSpeed, 1.0);
+}
+
+TEST_F(UiBridgeTest, AssignSingleRejectsAnOutOfRangeVolume) {
+    host_->nextPickResult_ = writeSourceFile("rain.mp4", "fake video").string();
+    call("importWallpaper", {{"title", "Rainy Day"}, {"type", "video"}});
+
+    for (const json& volume : {json(-1), json(101), json(50.5), json("50")}) {
+        const json response = call("assignSingle", {{"monitorId", "primary"},
+                                                    {"wallpaperId", "Rainy Day"},
+                                                    {"fpsCap", 30},
+                                                    {"volume", volume}});
+        EXPECT_TRUE(response.contains("error")) << "volume " << volume.dump();
+    }
+    EXPECT_TRUE(host_->settings_.profiles.empty());
+    EXPECT_EQ(host_->settings_.defaultVolume, 100);
+    EXPECT_EQ(host_->persistCount_, 0);
+}
+
+TEST_F(UiBridgeTest, AssignSingleRejectsAnOutOfRangePlaybackSpeed) {
+    host_->nextPickResult_ = writeSourceFile("rain.mp4", "fake video").string();
+    call("importWallpaper", {{"title", "Rainy Day"}, {"type", "video"}});
+
+    for (const json& speed : {json(0), json(-1.0), json(0.2), json(2.5), json("1")}) {
+        const json response = call("assignSingle", {{"monitorId", "primary"},
+                                                    {"wallpaperId", "Rainy Day"},
+                                                    {"fpsCap", 30},
+                                                    {"playbackSpeed", speed}});
+        EXPECT_TRUE(response.contains("error")) << "speed " << speed.dump();
+    }
+    EXPECT_TRUE(host_->settings_.profiles.empty());
+    EXPECT_EQ(host_->persistCount_, 0);
+}
+
+TEST_F(UiBridgeTest, AssignPlaylistPersistsVolumeMuteAndSpeed) {
+    host_->nextPickResult_ = writeSourceFile("rain.mp4", "fake video").string();
+    call("importWallpaper", {{"title", "Rainy Day"}, {"type", "video"}});
+    const json playlist{
+        {"wallpaperIds", {"Rainy Day"}}, {"intervalSeconds", 60}, {"mode", "sequential"}};
+
+    call("assignPlaylist", {{"monitorId", "primary"},
+                            {"playlist", playlist},
+                            {"fpsCap", 15},
+                            {"volume", 10},
+                            {"muted", false},
+                            {"playbackSpeed", 0.5}});
+
+    const json assignment = call("getAssignment", {{"monitorId", "primary"}})["result"];
+    EXPECT_EQ(assignment["kind"], "playlist");
+    EXPECT_EQ(assignment["volume"], 10);
+    EXPECT_EQ(assignment["muted"], false);
+    EXPECT_DOUBLE_EQ(assignment["playbackSpeed"].get<double>(), 0.5);
+    EXPECT_EQ(host_->settings_.defaultVolume, 10);
+}
+
+TEST_F(UiBridgeTest, AssignPlaylistRejectsAnOutOfRangeVolume) {
+    host_->nextPickResult_ = writeSourceFile("rain.mp4", "fake video").string();
+    call("importWallpaper", {{"title", "Rainy Day"}, {"type", "video"}});
+    const json playlist{
+        {"wallpaperIds", {"Rainy Day"}}, {"intervalSeconds", 60}, {"mode", "sequential"}};
+
+    const json response =
+        call("assignPlaylist",
+             {{"monitorId", "primary"}, {"playlist", playlist}, {"fpsCap", 15}, {"volume", 200}});
+    EXPECT_TRUE(response.contains("error"));
+    EXPECT_TRUE(host_->settings_.profiles.empty());
+}
+
 TEST_F(UiBridgeTest, AssignSingleFailsForAnUnknownWallpaperId) {
     const json response = call(
         "assignSingle", {{"monitorId", "primary"}, {"wallpaperId", "nonexistent"}, {"fpsCap", 30}});
