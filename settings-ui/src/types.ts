@@ -105,3 +105,36 @@ export interface UpdateCheckResult {
   downloadUrl: string;
   error: string;
 }
+
+/** Mirrors ui_bridge.cpp's downloadPhaseName — where a link import (#134) is. */
+export type UrlImportPhase =
+  | "idle"
+  | "preparing"
+  | "downloading"
+  | "processing"
+  | "done"
+  | "failed"
+  | "cancelled";
+
+/** Mirrors ui_bridge.cpp's downloadErrorName, plus importFailed for a download that couldn't be added to the library. */
+export type UrlImportError =
+  | "toolSetupFailed"
+  | "networkFailed"
+  | "siteFailed"
+  | "tooLarge"
+  | "unsupportedMedia"
+  | "importFailed";
+
+/**
+ * getUrlImportStatus()'s reply. fraction is 0..1 within the current phase, or null when the size
+ * isn't known. A "done", "failed" or "cancelled" status is reported once; after that the status is
+ * "idle" again. item is the new library entry when phase is "done"; error (and, for siteFailed /
+ * importFailed, a native English detail) when it's "failed".
+ */
+export interface UrlImportStatus {
+  phase: UrlImportPhase;
+  fraction: number | null;
+  error?: UrlImportError;
+  detail?: string;
+  item?: LibraryItem;
+}

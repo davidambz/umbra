@@ -161,6 +161,20 @@ fs::path LibraryManager::thumbnailPathForTitle(const std::string& title) const {
     return pathForTitle(title) / "thumbnail.png";
 }
 
+ImportError LibraryManager::checkNewTitle(const std::string& title) const {
+    if (title.empty()) {
+        return ImportError::TitleEmpty;
+    }
+    if (!isValidTitle(title)) {
+        return ImportError::InvalidTitle;
+    }
+    std::error_code ec;
+    if (fs::exists(pathForTitle(title), ec)) {
+        return ImportError::DestinationAlreadyExists;
+    }
+    return ImportError::None;
+}
+
 ImportResult LibraryManager::import(const std::string& title, const fs::path& sourcePath) {
     ImportResult result;
 
@@ -312,8 +326,8 @@ std::vector<LibraryEntry> LibraryManager::list() const {
         std::error_code thumbnailEc;
         const bool hasThumbnail = fs::exists(thumbnailPath, thumbnailEc);
 
-        entries.push_back(LibraryEntry{title, type, entry.path(),
-                                       hasThumbnail ? thumbnailPath : fs::path{}});
+        entries.push_back(
+            LibraryEntry{title, type, entry.path(), hasThumbnail ? thumbnailPath : fs::path{}});
     }
 
     return entries;

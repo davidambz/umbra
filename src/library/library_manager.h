@@ -88,6 +88,12 @@ class LibraryManager {
     // exists, or if a Web source has no root-level index.html.
     ImportResult import(const std::string& title, const std::filesystem::path& sourcePath);
 
+    // Whether import() would accept title for a new wallpaper — TitleEmpty,
+    // InvalidTitle, DestinationAlreadyExists or None. Lets a slow import
+    // (downloading from a link, #134) fail up front instead of after the
+    // download.
+    ImportError checkNewTitle(const std::string& title) const;
+
     // Renames <storageRoot>/<oldTitle>/ to <storageRoot>/<newTitle>/.
     bool rename(const std::string& oldTitle, const std::string& newTitle);
 

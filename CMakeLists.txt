@@ -105,6 +105,10 @@ add_library(umbra_core
     src/app/tray_strings.cpp
     src/app/version_compare.cpp
     src/ui/ui_bridge.cpp
+    src/download/download_url.cpp
+    src/download/yt_dlp_command.cpp
+    src/download/sha256.cpp
+    src/download/url_downloader.cpp
 )
 target_include_directories(umbra_core PUBLIC src)
 target_link_libraries(umbra_core PUBLIC nlohmann_json::nlohmann_json libzip::zip)
@@ -133,6 +137,8 @@ if(WIN32)
         src/app/win32_registry_api.cpp
         src/app/application.cpp
         src/app/updater.cpp
+        src/download/win_http_transport.cpp
+        src/download/win32_process_runner.cpp
         src/ui/settings_window.cpp
         src/desktop/win32_lock_screen_api.cpp
         src/desktop/lock_screen_sync.cpp

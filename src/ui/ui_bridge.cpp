@@ -21,8 +21,10 @@
 #include <fstream>
 #include <nlohmann/json.hpp>
 #include <stdexcept>
+#include <utility>
 
 #include "app/monitor_assignment.h"
+#include "download/download_url.h"
 
 namespace umbra {
 
@@ -270,6 +272,61 @@ std::string importErrorMessage(ImportError error, const std::string& title) {
     return "Import failed.";
 }
 
+std::string urlProblemMessage(UrlProblem problem) {
+    switch (problem) {
+        case UrlProblem::Empty:
+            return "Enter a link to download.";
+        case UrlProblem::TooLong:
+            return "That link is too long.";
+        case UrlProblem::UnsupportedScheme:
+            return "Only http:// and https:// links can be downloaded.";
+        case UrlProblem::Malformed:
+        case UrlProblem::None:
+            break;
+    }
+    return "That doesn't look like a valid link.";
+}
+
+// The phase names settings-ui's UrlImportStatus uses.
+const char* downloadPhaseName(DownloadPhase phase) {
+    switch (phase) {
+        case DownloadPhase::PreparingTools:
+            return "preparing";
+        case DownloadPhase::Downloading:
+            return "downloading";
+        case DownloadPhase::Processing:
+            return "processing";
+        case DownloadPhase::Finished:
+            return "done";
+        case DownloadPhase::Failed:
+            return "failed";
+        case DownloadPhase::Cancelled:
+            return "cancelled";
+        case DownloadPhase::Idle:
+            break;
+    }
+    return "idle";
+}
+
+// Error codes settings-ui translates (UrlImportError in types.ts).
+const char* downloadErrorName(DownloadError error) {
+    switch (error) {
+        case DownloadError::ToolSetupFailed:
+            return "toolSetupFailed";
+        case DownloadError::NetworkFailed:
+            return "networkFailed";
+        case DownloadError::SiteFailed:
+            return "siteFailed";
+        case DownloadError::TooLarge:
+            return "tooLarge";
+        case DownloadError::UnsupportedMedia:
+            return "unsupportedMedia";
+        case DownloadError::None:
+            break;
+    }
+    return "networkFailed";
+}
+
 // The playback fields assignSingle/assignPlaylist share. volume/muted/
 // playbackSpeed are optional (an older settings-ui build doesn't send
 // them) and fall back to the dialog's remembered defaults / normal speed,
@@ -330,6 +387,54 @@ void rememberPlaybackDefaults(Settings& settings, const PlaybackParams& playback
 }  // namespace
 
 UiBridge::UiBridge(IUiBridgeHost& host) : host_(host) {}
+
+json UiBridge::takeUrlImportStatus() {
+    const DownloadStatus status = host_.urlDownloadStatus();
+    json reply{{"phase", downloadPhaseName(status.phase)}};
+    if (status.fraction) {
+        reply["fraction"] = *status.fraction;
+    } else {
+        reply["fraction"] = nullptr;
+    }
+
+    switch (status.phase) {
+        case DownloadPhase::Idle:
+        case DownloadPhase::PreparingTools:
+        case DownloadPhase::Downloading:
+        case DownloadPhase::Processing:
+            return reply;
+        case DownloadPhase::Finished: {
+            const std::string title = std::exchange(pendingUrlImportTitle_, {});
+            const ImportResult imported = host_.library().import(title, status.file);
+            host_.discardUrlDownload();
+            if (!imported.success) {
+                reply["phase"] = "failed";
+                reply["error"] = "importFailed";
+                reply["detail"] = importErrorMessage(imported.error, title);
+                return reply;
+            }
+            const std::filesystem::path contentDir = host_.library().pathForTitle(title);
+            host_.generateThumbnail(title, imported.profile.type, contentDir);
+            const std::filesystem::path thumbnailPath =
+                host_.library().thumbnailPathForTitle(title);
+            std::error_code thumbnailEc;
+            reply["item"] = libraryEntryToJson(LibraryEntry{
+                title, imported.profile.type, contentDir,
+                std::filesystem::exists(thumbnailPath, thumbnailEc) ? thumbnailPath
+                                                                    : std::filesystem::path{}});
+            return reply;
+        }
+        case DownloadPhase::Failed:
+            reply["error"] = downloadErrorName(status.error);
+            reply["detail"] = status.errorDetail;
+            break;
+        case DownloadPhase::Cancelled:
+            break;
+    }
+    pendingUrlImportTitle_.clear();
+    host_.discardUrlDownload();
+    return reply;
+}
 
 std::string UiBridge::buildThemeChangedEvent(const std::string& theme) {
     return json{{"event", "themeChanged"}, {"payload", theme}}.dump();
@@ -394,6 +499,32 @@ std::string UiBridge::handleRequest(const std::string& rawRequestJson) {
             result = host_.currentVersion();
         } else if (method == "checkForUpdate") {
             result = updateCheckResultToJson(host_.checkForUpdate());
+        } else if (method == "startUrlImport") {
+            const std::string title = params.at("title").get<std::string>();
+            const std::string url = params.at("url").get<std::string>();
+            // Checked before downloading anything: a taken title should
+            // fail now, not after a 500 MB download.
+            if (const ImportError titleError = host_.library().checkNewTitle(title);
+                titleError != ImportError::None) {
+                throw std::invalid_argument(importErrorMessage(titleError, title));
+            }
+            if (const UrlProblem problem = checkDownloadUrl(url); problem != UrlProblem::None) {
+                throw std::invalid_argument(urlProblemMessage(problem));
+            }
+            // An earlier download nobody collected the result of (its
+            // Settings page was closed mid-download) mustn't block this
+            // one forever.
+            host_.discardUrlDownload();
+            if (!host_.startUrlDownload(url)) {
+                throw std::invalid_argument("Another download is still in progress.");
+            }
+            pendingUrlImportTitle_ = title;
+            result = nullptr;
+        } else if (method == "getUrlImportStatus") {
+            result = takeUrlImportStatus();
+        } else if (method == "cancelUrlImport") {
+            host_.cancelUrlDownload();
+            result = nullptr;
         } else if (method == "applyUpdate") {
             const std::string downloadUrl = params.at("downloadUrl").get<std::string>();
             result = host_.applyUpdate(downloadUrl);

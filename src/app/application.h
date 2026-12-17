@@ -33,6 +33,9 @@
 #include "desktop/win32_monitor_enumerator.h"
 #include "desktop/win32_workerw_api.h"
 #include "desktop/workerw_host.h"
+#include "download/url_downloader.h"
+#include "download/win32_process_runner.h"
+#include "download/win_http_transport.h"
 #include "library/library_manager.h"
 #include "power/fullscreen_watcher.h"
 #include "power/power_watcher.h"
@@ -103,6 +106,10 @@ class Application : public IUiBridgeHost {
     std::string currentVersion() override;
     UpdateCheckResult checkForUpdate() override;
     bool applyUpdate(const std::string& downloadUrl) override;
+    bool startUrlDownload(const std::string& url) override;
+    DownloadStatus urlDownloadStatus() override;
+    void cancelUrlDownload() override;
+    void discardUrlDownload() override;
 
    private:
     static LRESULT CALLBACK staticWndProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam);
@@ -197,6 +204,17 @@ class Application : public IUiBridgeHost {
     // davidambz/umbra — see #37/#78. Not read from Settings: there's
     // nowhere else this app's own release repo would come from.
     Updater updater_{"davidambz", "umbra"};
+
+    // "Add wallpaper → From a link" (#134). yt-dlp and ffmpeg live in
+    // %LOCALAPPDATA%\Umbra\tools once fetched; downloads in progress in
+    // %LOCALAPPDATA%\Umbra\downloads until imported. Declared after the
+    // transport and runner it uses, so it's destroyed (cancelling and
+    // joining any download) before them.
+    WinHttpTransport downloadTransport_;
+    Win32ProcessRunner processRunner_;
+    UrlDownloader urlDownloader_{downloadTransport_, processRunner_,
+                                 settingsPath_.parent_path() / "tools",
+                                 settingsPath_.parent_path() / "downloads"};
 };
 
 }  // namespace umbra

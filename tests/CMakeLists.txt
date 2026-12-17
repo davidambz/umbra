@@ -24,6 +24,10 @@ add_executable(unit_tests
     app/tray_strings_test.cpp
     app/version_compare_test.cpp
     ui/ui_bridge_test.cpp
+    download/download_url_test.cpp
+    download/yt_dlp_command_test.cpp
+    download/sha256_test.cpp
+    download/url_downloader_test.cpp
 )
 target_include_directories(unit_tests PRIVATE .)
 

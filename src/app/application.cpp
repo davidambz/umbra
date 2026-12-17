@@ -980,6 +980,14 @@ bool Application::applyUpdate(const std::string& downloadUrl) {
     return true;
 }
 
+bool Application::startUrlDownload(const std::string& url) { return urlDownloader_.start(url); }
+
+DownloadStatus Application::urlDownloadStatus() { return urlDownloader_.status(); }
+
+void Application::cancelUrlDownload() { urlDownloader_.cancel(); }
+
+void Application::discardUrlDownload() { urlDownloader_.reset(); }
+
 void Application::persistSettings() {
     settings_.saveToFile(settingsPath_.string());
 

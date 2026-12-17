@@ -329,3 +329,16 @@ TEST_F(LibraryManagerTest, ListReportsThumbnailPathWhenThumbnailFileExists) {
     ASSERT_EQ(entries.size(), 1u);
     EXPECT_EQ(entries.front().thumbnailPath, expectedThumbnail);
 }
+
+TEST_F(LibraryManagerTest, CheckNewTitleAcceptsAFreeValidTitle) {
+    EXPECT_EQ(manager_->checkNewTitle("Rainy Day"), ImportError::None);
+}
+
+TEST_F(LibraryManagerTest, CheckNewTitleRejectsWhatImportWouldReject) {
+    EXPECT_EQ(manager_->checkNewTitle(""), ImportError::TitleEmpty);
+    EXPECT_EQ(manager_->checkNewTitle(".."), ImportError::InvalidTitle);
+    EXPECT_EQ(manager_->checkNewTitle("a/b"), ImportError::InvalidTitle);
+
+    ASSERT_TRUE(manager_->import("Taken", writeFile("taken.mp4", "bytes")).success);
+    EXPECT_EQ(manager_->checkNewTitle("Taken"), ImportError::DestinationAlreadyExists);
+}

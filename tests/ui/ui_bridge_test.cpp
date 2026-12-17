@@ -82,8 +82,36 @@ class FakeUiBridgeHost : public IUiBridgeHost {
         }
     }
 
+    bool startUrlDownload(const std::string& url) override {
+        if (downloadBusy_) {
+            return false;
+        }
+        startedUrls_.push_back(url);
+        download_ = umbra::DownloadStatus{};
+        download_.phase = umbra::DownloadPhase::Downloading;
+        downloadBusy_ = true;
+        return true;
+    }
+    umbra::DownloadStatus urlDownloadStatus() override { return download_; }
+    void cancelUrlDownload() override { cancelCount_++; }
+    void discardUrlDownload() override {
+        if (download_.phase == umbra::DownloadPhase::Downloading ||
+            download_.phase == umbra::DownloadPhase::PreparingTools ||
+            download_.phase == umbra::DownloadPhase::Processing) {
+            return;
+        }
+        discardCount_++;
+        download_ = umbra::DownloadStatus{};
+        downloadBusy_ = false;
+    }
+
     Settings settings_;
     LibraryManager library_;
+    umbra::DownloadStatus download_;
+    bool downloadBusy_ = false;
+    std::vector<std::string> startedUrls_;
+    int cancelCount_ = 0;
+    int discardCount_ = 0;
     std::vector<MonitorInfo> monitors_;
     std::string theme_ = "dark";
     std::string language_ = "en";
@@ -772,4 +800,98 @@ TEST(UiBridgeThemeEvent, BuildsTheExpectedEventEnvelope) {
     const json event = json::parse(UiBridge::buildThemeChangedEvent("dark"));
     EXPECT_EQ(event["event"], "themeChanged");
     EXPECT_EQ(event["payload"], "dark");
+}
+
+TEST_F(UiBridgeTest, StartUrlImportStartsTheDownload) {
+    const json response =
+        call("startUrlImport", {{"title", "Clip"}, {"url", "https://youtu.be/abc"}});
+    EXPECT_FALSE(response.contains("error")) << response.dump();
+    ASSERT_EQ(host_->startedUrls_.size(), 1u);
+    EXPECT_EQ(host_->startedUrls_[0], "https://youtu.be/abc");
+}
+
+TEST_F(UiBridgeTest, StartUrlImportRejectsATakenTitleBeforeDownloading) {
+    ASSERT_TRUE(host_->library_.import("Clip", writeSourceFile("a.mp4", "bytes")).success);
+    const json response =
+        call("startUrlImport", {{"title", "Clip"}, {"url", "https://youtu.be/abc"}});
+    EXPECT_TRUE(response.contains("error"));
+    EXPECT_TRUE(host_->startedUrls_.empty());
+}
+
+TEST_F(UiBridgeTest, StartUrlImportRejectsANonHttpLink) {
+    const json response =
+        call("startUrlImport", {{"title", "Clip"}, {"url", "file:///C:/Windows/win.ini"}});
+    EXPECT_TRUE(response.contains("error"));
+    EXPECT_TRUE(host_->startedUrls_.empty());
+}
+
+TEST_F(UiBridgeTest, StartUrlImportRefusesASecondConcurrentDownload) {
+    call("startUrlImport", {{"title", "One"}, {"url", "https://youtu.be/a"}});
+    const json response = call("startUrlImport", {{"title", "Two"}, {"url", "https://youtu.be/b"}});
+    EXPECT_TRUE(response.contains("error"));
+    EXPECT_EQ(host_->startedUrls_.size(), 1u);
+}
+
+TEST_F(UiBridgeTest, UrlImportStatusReportsProgress) {
+    call("startUrlImport", {{"title", "Clip"}, {"url", "https://youtu.be/abc"}});
+    host_->download_.fraction = 0.25;
+    const json status = call("getUrlImportStatus")["result"];
+    EXPECT_EQ(status["phase"], "downloading");
+    EXPECT_DOUBLE_EQ(status["fraction"].get<double>(), 0.25);
+
+    host_->download_.phase = umbra::DownloadPhase::PreparingTools;
+    host_->download_.fraction.reset();
+    const json preparing = call("getUrlImportStatus")["result"];
+    EXPECT_EQ(preparing["phase"], "preparing");
+    EXPECT_TRUE(preparing["fraction"].is_null());
+}
+
+TEST_F(UiBridgeTest, AFinishedDownloadIsImportedUnderTheRequestedTitle) {
+    call("startUrlImport", {{"title", "Clip"}, {"url", "https://youtu.be/abc"}});
+    host_->download_.phase = umbra::DownloadPhase::Finished;
+    host_->download_.file = writeSourceFile("media.mp4", "downloaded bytes");
+    const int discardsBefore = host_->discardCount_;
+
+    const json status = call("getUrlImportStatus")["result"];
+    EXPECT_EQ(status["phase"], "done");
+    EXPECT_EQ(status["item"]["title"], "Clip");
+    EXPECT_EQ(status["item"]["type"], "video");
+    EXPECT_TRUE(fs::exists(host_->library_.pathForTitle("Clip") / "video.mp4"));
+    EXPECT_EQ(host_->generateThumbnailCallCount_, 1);
+    // The temporary download is discarded, and reported only once.
+    EXPECT_EQ(host_->discardCount_, discardsBefore + 1);
+    EXPECT_EQ(call("getUrlImportStatus")["result"]["phase"], "idle");
+}
+
+TEST_F(UiBridgeTest, AFailedDownloadReportsItsErrorCodeAndDetail) {
+    call("startUrlImport", {{"title", "Clip"}, {"url", "https://youtu.be/abc"}});
+    host_->download_.phase = umbra::DownloadPhase::Failed;
+    host_->download_.error = umbra::DownloadError::SiteFailed;
+    host_->download_.errorDetail = "Video unavailable";
+    const int discardsBefore = host_->discardCount_;
+
+    const json status = call("getUrlImportStatus")["result"];
+    EXPECT_EQ(status["phase"], "failed");
+    EXPECT_EQ(status["error"], "siteFailed");
+    EXPECT_EQ(status["detail"], "Video unavailable");
+    EXPECT_FALSE(fs::exists(host_->library_.pathForTitle("Clip")));
+    EXPECT_EQ(host_->discardCount_, discardsBefore + 1);
+}
+
+TEST_F(UiBridgeTest, CancelUrlImportCancelsTheDownload) {
+    call("startUrlImport", {{"title", "Clip"}, {"url", "https://youtu.be/abc"}});
+    call("cancelUrlImport");
+    EXPECT_EQ(host_->cancelCount_, 1);
+
+    host_->download_.phase = umbra::DownloadPhase::Cancelled;
+    EXPECT_EQ(call("getUrlImportStatus")["result"]["phase"], "cancelled");
+    EXPECT_EQ(call("getUrlImportStatus")["result"]["phase"], "idle");
+}
+
+TEST_F(UiBridgeTest, AnUncollectedEndedDownloadDoesntBlockTheNextOne) {
+    call("startUrlImport", {{"title", "One"}, {"url", "https://youtu.be/a"}});
+    host_->download_.phase = umbra::DownloadPhase::Failed;
+    const json response = call("startUrlImport", {{"title", "Two"}, {"url", "https://youtu.be/b"}});
+    EXPECT_FALSE(response.contains("error")) << response.dump();
+    EXPECT_EQ(host_->startedUrls_.size(), 2u);
 }

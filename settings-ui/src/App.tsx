@@ -156,6 +156,12 @@ export default function App() {
     return true;
   }
 
+  const urlImportApi = {
+    start: (title: string, url: string) => bridge.startUrlImport(title, url),
+    status: () => bridge.getUrlImportStatus(),
+    cancel: () => bridge.cancelUrlImport(),
+  };
+
   async function handleRenameWallpaper(id: string, newTitle: string) {
     try {
       await bridge.renameWallpaper(id, newTitle);
@@ -393,6 +399,8 @@ export default function App() {
           <AddWallpaperDialog
             onClose={() => setAddingWallpaper(false)}
             onImport={handleImportWallpaper}
+            urlImport={urlImportApi}
+            onUrlImported={(item) => setLibrary((prev) => [...prev, item])}
           />
         )}
       </div>
