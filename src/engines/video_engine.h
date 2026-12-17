@@ -92,6 +92,11 @@ class VideoEngine : public IWallpaperEngine, private IAudioGainSink {
 
    private:
     void openSource(const std::string& path, int fpsCap);
+    // Opens reader_ with Media Foundation decoding straight into textures
+    // on device_ (DXVA decode + GPU color conversion). Returns false,
+    // leaving reader_ unset, if the device or driver can't do that.
+    bool openGpuReader();
+    void openCpuReader(const std::string& path);
     void createTexture();
     void tryOpenAudio();
     // Shows the latest frame whose timestamp is at or before the clock's
@@ -105,6 +110,7 @@ class VideoEngine : public IWallpaperEngine, private IAudioGainSink {
     void decodeNextFrameSequential();
     void uploadFrame(IMFSample* sample);
     bool seekToStart();
+    bool seekVideoTo(double seconds);
     void recordDecodeFailure();
 
     // IAudioGainSink, fed by audioControls_.
@@ -116,13 +122,24 @@ class VideoEngine : public IWallpaperEngine, private IAudioGainSink {
     // failed (e.g. headphones unplugged) or none was available.
     static constexpr double kAudioRetryCooldownSeconds = 2.0;
     // Upper bound on video samples read in one advance() while catching
-    // up — a long stall (system sleep) shouldn't turn into one enormous
-    // blocking decode burst.
-    static constexpr int kMaxReadsPerAdvance = 120;
+    // up, so falling behind degrades into dropped frames rather than one
+    // long blocking decode burst that freezes every monitor's render.
+    static constexpr int kMaxReadsPerAdvance = 4;
+    // If video is still this far behind the clock after that many reads
+    // (decoding slower than real time — e.g. the CPU fallback path on a
+    // high-resolution clip), jump straight to the clock's position rather
+    // than drifting further out of sync with the audio forever.
+    static constexpr double kResyncThresholdSeconds = 0.5;
+    static constexpr double kResyncCooldownSeconds = 2.0;
 
     Microsoft::WRL::ComPtr<ID3D11Device> device_;
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;
     Microsoft::WRL::ComPtr<IMFSourceReader> reader_;
+    Microsoft::WRL::ComPtr<IMFDXGIDeviceManager> deviceManager_;
+    // True when reader_ produces D3D11 textures (see openGpuReader()) and
+    // frames are copied on the GPU; false for the system-memory fallback.
+    bool gpuDecode_ = false;
+    double resyncCooldownSeconds_ = 0.0;
     Microsoft::WRL::ComPtr<ID3D11Texture2D> texture_;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> frameView_;
 
@@ -142,6 +159,8 @@ class VideoEngine : public IWallpaperEngine, private IAudioGainSink {
     long long videoLoop_ = 0;
     Microsoft::WRL::ComPtr<IMFSample> pendingSample_;
     double pendingSampleSeconds_ = 0.0;
+    // Timestamp of the frame currently on screen, for the resync check.
+    double lastPresentedSeconds_ = 0.0;
     bool videoEndOfLoop_ = false;
 
     bool audioWanted_ = false;

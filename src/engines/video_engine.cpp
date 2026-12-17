@@ -16,10 +16,12 @@
 
 #include "engines/video_engine.h"
 
+#include <d3d11_4.h>
 #include <mfapi.h>
 #include <mferror.h>
 #include <propvarutil.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstring>
 #include <stdexcept>
@@ -75,10 +77,69 @@ VideoEngine::~VideoEngine() {
     audio_.reset();
     pendingSample_.Reset();
     reader_.Reset();
+    deviceManager_.Reset();
     releaseMediaFoundation();
 }
 
-void VideoEngine::openSource(const std::string& path, int fpsCap) {
+bool VideoEngine::openGpuReader() {
+    // Only a device created with D3D11_CREATE_DEVICE_VIDEO_SUPPORT exposes
+    // ID3D11VideoDevice; sharing any other device with Media Foundation
+    // was seen to deadlock the first ReadSample() rather than fail.
+    Microsoft::WRL::ComPtr<ID3D11VideoDevice> videoDevice;
+    if (FAILED(device_.As(&videoDevice))) {
+        return false;
+    }
+    // Media Foundation drives this device from its own worker threads;
+    // without multithread protection that races (and can deadlock
+    // against) the render thread's immediate-context use. RenderSurface
+    // already turns it on — set here too so VideoEngine doesn't silently
+    // depend on how its caller created the device.
+    Microsoft::WRL::ComPtr<ID3D11Multithread> multithread;
+    if (FAILED(device_.As(&multithread))) {
+        return false;
+    }
+    multithread->SetMultithreadProtected(TRUE);
+
+    UINT resetToken = 0;
+    Microsoft::WRL::ComPtr<IMFDXGIDeviceManager> manager;
+    Microsoft::WRL::ComPtr<IMFAttributes> attributes;
+    if (FAILED(MFCreateDXGIDeviceManager(&resetToken, &manager)) ||
+        FAILED(manager->ResetDevice(device_.Get(), resetToken)) ||
+        FAILED(MFCreateAttributes(&attributes, 2)) ||
+        FAILED(attributes->SetUnknown(MF_SOURCE_READER_D3D_MANAGER, manager.Get())) ||
+        // The GPU counterpart of MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING
+        // below: lets the reader insert a D3D11 video processor to turn
+        // the decoder's NV12 into the BGRA the compositor samples.
+        FAILED(attributes->SetUINT32(MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, TRUE))) {
+        return false;
+    }
+
+    Microsoft::WRL::ComPtr<IMFSourceReader> reader;
+    if (FAILED(MFCreateSourceReaderFromURL(widePath_.c_str(), attributes.Get(), &reader))) {
+        return false;
+    }
+    reader->SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS, FALSE);
+
+    // ARGB32, not RGB32: decoded frames are copied texture-to-texture, and
+    // ARGB32 is DXGI_FORMAT_B8G8R8A8_UNORM, the same format as texture_
+    // (RGB32's B8G8R8X8 isn't copy-compatible with it).
+    Microsoft::WRL::ComPtr<IMFMediaType> outputType;
+    if (FAILED(MFCreateMediaType(&outputType)) ||
+        FAILED(outputType->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video)) ||
+        FAILED(outputType->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_ARGB32)) ||
+        FAILED(reader->SetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM, nullptr,
+                                           outputType.Get())) ||
+        FAILED(reader->SetStreamSelection(MF_SOURCE_READER_FIRST_VIDEO_STREAM, TRUE))) {
+        return false;
+    }
+
+    reader_ = std::move(reader);
+    deviceManager_ = std::move(manager);
+    gpuDecode_ = true;
+    return true;
+}
+
+void VideoEngine::openCpuReader(const std::string& path) {
     Microsoft::WRL::ComPtr<IMFAttributes> attributes;
     if (FAILED(MFCreateAttributes(&attributes, 2)) ||
         FAILED(attributes->SetUINT32(MF_SOURCE_READER_DISABLE_DXVA, FALSE)) ||
@@ -109,6 +170,16 @@ void VideoEngine::openSource(const std::string& path, int fpsCap) {
                                             outputType.Get())) ||
         FAILED(reader_->SetStreamSelection(MF_SOURCE_READER_FIRST_VIDEO_STREAM, TRUE))) {
         throw std::runtime_error("video file has no usable video stream: " + path);
+    }
+}
+
+void VideoEngine::openSource(const std::string& path, int fpsCap) {
+    // GPU decoding first: copying a 1080p frame through system memory and
+    // converting it on the CPU costs ~20ms per frame — too slow to keep a
+    // 60fps clip in real time, let alone one per monitor on one thread.
+    // Falls back to the CPU path wherever the device/driver can't do it.
+    if (!openGpuReader()) {
+        openCpuReader(path);
     }
 
     Microsoft::WRL::ComPtr<IMFMediaType> currentType;
@@ -145,9 +216,11 @@ void VideoEngine::createTexture() {
     desc.ArraySize = 1;
     desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
     desc.SampleDesc.Count = 1;
-    desc.Usage = D3D11_USAGE_DYNAMIC;
+    // GPU decode copies frames texture-to-texture (DEFAULT usage); the CPU
+    // fallback maps and writes them (DYNAMIC + CPU write).
+    desc.Usage = gpuDecode_ ? D3D11_USAGE_DEFAULT : D3D11_USAGE_DYNAMIC;
     desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-    desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+    desc.CPUAccessFlags = gpuDecode_ ? 0 : D3D11_CPU_ACCESS_WRITE;
 
     if (FAILED(device_->CreateTexture2D(&desc, nullptr, &texture_)) ||
         FAILED(device_->CreateShaderResourceView(texture_.Get(), nullptr, &frameView_))) {
@@ -220,6 +293,7 @@ void VideoEngine::advance(double deltaSeconds) {
         consecutiveDecodeFailures_ = 0;
     }
 
+    resyncCooldownSeconds_ = std::max(0.0, resyncCooldownSeconds_ - deltaSeconds);
     const bool frameDue = clock_.advance(deltaSeconds);
     if (audio_ != nullptr) {
         audio_->pump();
@@ -250,6 +324,15 @@ void VideoEngine::recordDecodeFailure() {
     }
 }
 
+bool VideoEngine::seekVideoTo(double seconds) {
+    PROPVARIANT position;
+    PropVariantInit(&position);
+    InitPropVariantFromInt64(static_cast<LONGLONG>(seconds * 10'000'000.0), &position);
+    const HRESULT hr = reader_->SetCurrentPosition(GUID_NULL, position);
+    PropVariantClear(&position);
+    return SUCCEEDED(hr);
+}
+
 bool VideoEngine::seekToStart() {
     PROPVARIANT position;
     PropVariantInit(&position);
@@ -277,6 +360,7 @@ void VideoEngine::presentFrameForClock() {
         videoLoop_ = clock_.loopCount();
         videoEndOfLoop_ = false;
         pendingSample_.Reset();
+        lastPresentedSeconds_ = 0.0;
     }
 
     const double target = clock_.positionSeconds();
@@ -312,11 +396,23 @@ void VideoEngine::presentFrameForClock() {
         if (pendingSampleSeconds_ > target) {
             break;  // not due yet — keep it for a later advance()
         }
+        lastPresentedSeconds_ = pendingSampleSeconds_;
         latest = std::move(pendingSample_);
     }
 
     if (latest != nullptr) {
         uploadFrame(latest.Get());
+    }
+
+    // Still well behind after this advance's read budget: decoding can't
+    // keep up in real time. Jump to where the clock is (the reader lands
+    // on the keyframe before it) instead of falling further behind the
+    // audio on every advance.
+    if (!videoEndOfLoop_ && pendingSample_ == nullptr && resyncCooldownSeconds_ <= 0.0) {
+        // Nothing pending means the read budget ran out mid catch-up.
+        if (lastPresentedSeconds_ < target - kResyncThresholdSeconds && seekVideoTo(target)) {
+            resyncCooldownSeconds_ = kResyncCooldownSeconds;
+        }
     }
 }
 
@@ -342,6 +438,28 @@ void VideoEngine::decodeNextFrameSequential() {
 }
 
 void VideoEngine::uploadFrame(IMFSample* sample) {
+    if (gpuDecode_) {
+        Microsoft::WRL::ComPtr<IMFMediaBuffer> gpuBuffer;
+        Microsoft::WRL::ComPtr<IMFDXGIBuffer> dxgiBuffer;
+        Microsoft::WRL::ComPtr<ID3D11Texture2D> decoded;
+        UINT subresource = 0;
+        if (FAILED(sample->GetBufferByIndex(0, &gpuBuffer)) || FAILED(gpuBuffer.As(&dxgiBuffer)) ||
+            FAILED(dxgiBuffer->GetResource(IID_PPV_ARGS(&decoded))) ||
+            FAILED(dxgiBuffer->GetSubresourceIndex(&subresource))) {
+            return;
+        }
+        // Boxed to the visible frame: decoder surfaces are often padded
+        // (e.g. 1088 rows for a 1080p H.264 stream).
+        const D3D11_BOX box{
+            0, 0, 0, static_cast<UINT>(frameSize_.width), static_cast<UINT>(frameSize_.height), 1};
+        context_->CopySubresourceRegion(texture_.Get(), 0, 0, 0, 0, decoded.Get(), subresource,
+                                        &box);
+        if (frameView_ == nullptr) {
+            device_->CreateShaderResourceView(texture_.Get(), nullptr, &frameView_);
+        }
+        return;
+    }
+
     Microsoft::WRL::ComPtr<IMFMediaBuffer> buffer;
     if (FAILED(sample->ConvertToContiguousBuffer(&buffer))) {
         return;
