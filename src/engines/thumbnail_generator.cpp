@@ -26,9 +26,11 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <cstdint>
 #include <cstring>
 #include <vector>
 
+#include "engines/thumbnail_frame_choice.h"
 #include "engines/wic_png_encoder.h"
 #include "engines/win32_text.h"
 
@@ -130,12 +132,61 @@ bool scaleAndEncodeBgra(const std::vector<BYTE>& pixels, UINT width, UINT height
     return encodeBgraPixelsToPngFile(scaledPixels, targetWidth, targetHeight, destination);
 }
 
-// Grabs the first decoded frame of the video at path as BGRA pixels.
-// Mirrors video_engine.cpp's openSource()/decodeNextFrame(), stripped
-// down to a single read — no playback clock, no looping, no D3D11
-// texture (this writes straight to disk, never touches a GPU).
-bool captureFirstVideoFrameAsBgra(const std::filesystem::path& path, std::vector<BYTE>* outPixels,
-                                  UINT* outWidth, UINT* outHeight) {
+// Reads the next decoded frame from reader as opaque BGRA pixels.
+bool readVideoFrameAsBgra(IMFSourceReader* reader, UINT width, UINT height,
+                          std::vector<BYTE>* outPixels) {
+    DWORD flags = 0;
+    Microsoft::WRL::ComPtr<IMFSample> sample;
+    if (FAILED(reader->ReadSample(MF_SOURCE_READER_FIRST_VIDEO_STREAM, 0, nullptr, &flags, nullptr,
+                                  &sample)) ||
+        sample == nullptr || (flags & MF_SOURCE_READERF_ENDOFSTREAM)) {
+        return false;  // corrupt/empty file, or no frame at this point
+    }
+
+    Microsoft::WRL::ComPtr<IMFMediaBuffer> buffer;
+    if (FAILED(sample->ConvertToContiguousBuffer(&buffer))) {
+        return false;
+    }
+
+    BYTE* data = nullptr;
+    DWORD dataLength = 0;
+    if (FAILED(buffer->Lock(&data, nullptr, &dataLength))) {
+        return false;
+    }
+
+    const UINT stride = width * 4;
+    outPixels->assign(static_cast<size_t>(stride) * height, 0);
+    const size_t available = std::min<size_t>(dataLength, outPixels->size());
+    std::memcpy(outPixels->data(), data, available);
+    buffer->Unlock();
+
+    // RGB32's 4th byte is left undefined by Media Foundation's decoder for
+    // opaque video (observed as 0, i.e. fully transparent). That alone
+    // would already render as a blank thumbnail wherever it's displayed
+    // (settings-ui renders thumbnailUrl as a plain <img>, which honors PNG
+    // alpha) even through the direct, un-scaled encode path below — and
+    // IWICBitmapScaler's WICBitmapInterpolationModeFant compounds it by
+    // filtering in premultiplied-alpha space, so a stray 0 alpha zeroes
+    // every channel of the *scaled* output too, not just the alpha
+    // channel. Video content is always opaque, so forcing 255 here for
+    // every decoded frame — not just the ones that end up scaled — is
+    // correct, not a workaround for a real transparent source.
+    for (size_t i = 3; i < outPixels->size(); i += 4) {
+        (*outPixels)[i] = 255;
+    }
+    return true;
+}
+
+// Grabs a representative frame of the video at path as BGRA pixels: the
+// first one, unless it's dark (a fade-in, a rating card), in which case
+// thumbnailCandidatePositions()' later points are tried and the first
+// non-dark one — or failing that the brightest — is used. Mirrors
+// video_engine.cpp's openSource()/decodeNextFrame(), stripped down — no
+// playback clock, no looping, no D3D11 texture (this writes straight to
+// disk, never touches a GPU).
+bool captureRepresentativeVideoFrameAsBgra(const std::filesystem::path& path,
+                                           std::vector<BYTE>* outPixels, UINT* outWidth,
+                                           UINT* outHeight) {
     if (!acquireMediaFoundation()) {
         return false;
     }
@@ -177,46 +228,48 @@ bool captureFirstVideoFrameAsBgra(const std::filesystem::path& path, std::vector
         return false;
     }
 
-    DWORD flags = 0;
-    Microsoft::WRL::ComPtr<IMFSample> sample;
-    if (FAILED(reader->ReadSample(MF_SOURCE_READER_FIRST_VIDEO_STREAM, 0, nullptr, &flags, nullptr,
-                                  &sample)) ||
-        sample == nullptr || (flags & MF_SOURCE_READERF_ENDOFSTREAM)) {
-        return false;  // corrupt/empty file, or a stream with zero frames
+    std::int64_t duration = 0;
+    PROPVARIANT durationVar;
+    PropVariantInit(&durationVar);
+    if (SUCCEEDED(reader->GetPresentationAttribute(MF_SOURCE_READER_MEDIASOURCE, MF_PD_DURATION,
+                                                   &durationVar)) &&
+        durationVar.vt == VT_UI8) {
+        duration = static_cast<std::int64_t>(durationVar.uhVal.QuadPart);
     }
+    PropVariantClear(&durationVar);
 
-    Microsoft::WRL::ComPtr<IMFMediaBuffer> buffer;
-    if (FAILED(sample->ConvertToContiguousBuffer(&buffer))) {
+    std::vector<BYTE> best;
+    double bestLuma = -1.0;
+    std::vector<BYTE> frame;
+    for (const std::int64_t position : thumbnailCandidatePositions(duration)) {
+        if (position > 0) {
+            PROPVARIANT seekTo;
+            PropVariantInit(&seekTo);
+            seekTo.vt = VT_I8;
+            seekTo.hVal.QuadPart = position;
+            const HRESULT seeked = reader->SetCurrentPosition(GUID_NULL, seekTo);
+            PropVariantClear(&seekTo);
+            if (FAILED(seeked)) {
+                break;  // not seekable: keep what the start gave
+            }
+        }
+        if (!readVideoFrameAsBgra(reader.Get(), width, height, &frame)) {
+            continue;
+        }
+        const double luma = averageLuma(frame.data(), frame.size());
+        if (luma > bestLuma) {
+            bestLuma = luma;
+            best.swap(frame);
+        }
+        if (!isDarkFrame(bestLuma)) {
+            break;
+        }
+    }
+    if (best.empty()) {
         return false;
     }
 
-    BYTE* data = nullptr;
-    DWORD dataLength = 0;
-    if (FAILED(buffer->Lock(&data, nullptr, &dataLength))) {
-        return false;
-    }
-
-    const UINT stride = width * 4;
-    outPixels->assign(static_cast<size_t>(stride) * height, 0);
-    const size_t available = std::min<size_t>(dataLength, outPixels->size());
-    std::memcpy(outPixels->data(), data, available);
-    buffer->Unlock();
-
-    // RGB32's 4th byte is left undefined by Media Foundation's decoder for
-    // opaque video (observed as 0, i.e. fully transparent). That alone
-    // would already render as a blank thumbnail wherever it's displayed
-    // (settings-ui renders thumbnailUrl as a plain <img>, which honors PNG
-    // alpha) even through the direct, un-scaled encode path below — and
-    // IWICBitmapScaler's WICBitmapInterpolationModeFant compounds it by
-    // filtering in premultiplied-alpha space, so a stray 0 alpha zeroes
-    // every channel of the *scaled* output too, not just the alpha
-    // channel. Video content is always opaque, so forcing 255 here for
-    // every decoded frame — not just the ones that end up scaled — is
-    // correct, not a workaround for a real transparent source.
-    for (size_t i = 3; i < outPixels->size(); i += 4) {
-        (*outPixels)[i] = 255;
-    }
-
+    *outPixels = std::move(best);
     *outWidth = width;
     *outHeight = height;
     return true;
@@ -288,9 +341,10 @@ void ThumbnailGenerator::generate(WallpaperType type, const std::filesystem::pat
     std::vector<BYTE> pixels;
     UINT width = 0;
     UINT height = 0;
-    const bool decoded = type == WallpaperType::Video
-                             ? captureFirstVideoFrameAsBgra(contentFile, &pixels, &width, &height)
-                             : decodeFirstImageFrameAsBgra(contentFile, &pixels, &width, &height);
+    const bool decoded =
+        type == WallpaperType::Video
+            ? captureRepresentativeVideoFrameAsBgra(contentFile, &pixels, &width, &height)
+            : decodeFirstImageFrameAsBgra(contentFile, &pixels, &width, &height);
     if (!decoded) {
         return;
     }

@@ -94,6 +94,7 @@ add_library(umbra_core
     src/engines/time_stretcher.cpp
     src/engines/audio_controls.cpp
     src/engines/retry_backoff.cpp
+    src/engines/thumbnail_frame_choice.cpp
     src/engines/frame_scheduler.cpp
     src/power/power_state.cpp
     src/power/power_watcher.cpp
