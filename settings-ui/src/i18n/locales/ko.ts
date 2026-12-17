@@ -111,7 +111,6 @@ export const ko: Strings = {
     errorToolSetupFailed: "이 링크에 필요한 도구를 다운로드하지 못했습니다. 연결을 확인하고 다시 시도하세요.",
     errorNetworkFailed: "다운로드하지 못했습니다. 링크와 연결을 확인하세요.",
     errorSiteFailed: "이 링크를 다운로드할 수 없습니다.",
-    errorTooLarge: "이 동영상은 너무 커서 다운로드할 수 없습니다(최대 4GB).",
     errorUnsupportedMedia: "다운로드한 파일은 Umbra에서 재생할 수 없는 형식입니다.",
     errorImportFailed: "다운로드는 끝났지만 라이브러리에 추가하지 못했습니다.",
   },

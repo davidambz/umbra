@@ -111,14 +111,12 @@ bool extractZipBinFolder(const fs::path& zipPath, const fs::path& destDir) {
 }
 
 UrlDownloader::UrlDownloader(IDownloadTransport& transport, IProcessRunner& runner,
-                             fs::path toolsDir, fs::path workDir, DownloadToolSources sources,
-                             std::uint64_t maxBytes)
+                             fs::path toolsDir, fs::path workDir, DownloadToolSources sources)
     : transport_(transport),
       runner_(runner),
       toolsDir_(std::move(toolsDir)),
       workDir_(std::move(workDir)),
-      sources_(std::move(sources)),
-      maxBytes_(maxBytes) {}
+      sources_(std::move(sources)) {}
 
 UrlDownloader::~UrlDownloader() {
     cancelRequested_ = true;
@@ -235,14 +233,9 @@ void UrlDownloader::run(std::string url) {
 
 void UrlDownloader::downloadDirect(const std::string& url, const std::string& extension) {
     const fs::path destination = workDir_ / ("media" + extension);
-    bool tooLarge = false;
     const bool ok = transport_.downloadToFile(
         url, destination, [&](std::uint64_t received, std::uint64_t total) {
             if (cancelRequested_) {
-                return false;
-            }
-            if (received > maxBytes_ || total > maxBytes_) {
-                tooLarge = true;
                 return false;
             }
             setFraction(total > 0 ? std::optional<double>(static_cast<double>(received) / total)
@@ -250,7 +243,7 @@ void UrlDownloader::downloadDirect(const std::string& url, const std::string& ex
             return true;
         });
     if (!ok) {
-        fail(tooLarge ? DownloadError::TooLarge : DownloadError::NetworkFailed);
+        fail(DownloadError::NetworkFailed);
         return;
     }
     finishWith(destination);
@@ -347,10 +340,8 @@ void UrlDownloader::downloadWithYtDlp(const std::string& url) {
     setPhase(DownloadPhase::Downloading);
 
     std::string lastError;
-    bool tooLarge = false;
     const auto exitCode = runner_.run(
-        toolsDir_ / kYtDlpExe,
-        buildYtDlpArguments(url, workDir_, toolsDir_ / kFfmpegDir, maxBytes_),
+        toolsDir_ / kYtDlpExe, buildYtDlpArguments(url, workDir_, toolsDir_ / kFfmpegDir),
         [&](const std::string& line) {
             if (const auto progress = parseYtDlpProgressLine(line)) {
                 setFraction(
@@ -358,16 +349,10 @@ void UrlDownloader::downloadWithYtDlp(const std::string& url) {
                         ? std::optional<double>(static_cast<double>(progress->downloadedBytes) /
                                                 static_cast<double>(*progress->totalBytes))
                         : std::nullopt);
-                if (progress->downloadedBytes > maxBytes_) {
-                    tooLarge = true;
-                }
             } else if (isYtDlpPostProcessingLine(line)) {
                 setPhase(DownloadPhase::Processing);
             } else if (const auto error = parseYtDlpErrorLine(line)) {
                 lastError = *error;
-            }
-            if (isYtDlpTooLargeLine(line)) {
-                tooLarge = true;
             }
         },
         [&]() { return cancelRequested_.load(); });
@@ -387,9 +372,7 @@ void UrlDownloader::downloadWithYtDlp(const std::string& url) {
             produced = path;
         }
     }
-    if (tooLarge) {
-        fail(DownloadError::TooLarge);
-    } else if (*exitCode != 0 || produced.empty()) {
+    if (*exitCode != 0 || produced.empty()) {
         fail(DownloadError::SiteFailed, lastError);
     } else {
         finishWith(produced);

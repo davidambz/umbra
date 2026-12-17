@@ -121,7 +121,6 @@ export type UrlImportError =
   | "toolSetupFailed"
   | "networkFailed"
   | "siteFailed"
-  | "tooLarge"
   | "unsupportedMedia"
   | "importFailed";
 

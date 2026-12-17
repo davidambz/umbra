@@ -111,7 +111,6 @@ export const ja: Strings = {
     errorToolSetupFailed: "このリンクに必要なツールをダウンロードできませんでした。接続を確認して、もう一度お試しください。",
     errorNetworkFailed: "ダウンロードに失敗しました。リンクと接続を確認してください。",
     errorSiteFailed: "このリンクはダウンロードできませんでした。",
-    errorTooLarge: "この動画は大きすぎてダウンロードできません（上限は 4 GB です）。",
     errorUnsupportedMedia: "ダウンロードしたファイルは Umbra で再生できない形式です。",
     errorImportFailed: "ダウンロードは完了しましたが、ライブラリへの追加に失敗しました。",
   },

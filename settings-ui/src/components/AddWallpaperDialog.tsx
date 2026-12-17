@@ -28,8 +28,6 @@ function urlImportErrorMessage(t: Strings, error: UrlImportError | undefined): s
       return strings.errorToolSetupFailed;
     case "siteFailed":
       return strings.errorSiteFailed;
-    case "tooLarge":
-      return strings.errorTooLarge;
     case "unsupportedMedia":
       return strings.errorUnsupportedMedia;
     case "importFailed":

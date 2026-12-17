@@ -112,7 +112,6 @@ export const ptBR: Strings = {
     errorToolSetupFailed: "Não foi possível baixar as ferramentas que este link precisa. Verifique sua conexão e tente de novo.",
     errorNetworkFailed: "O download falhou. Verifique o link e sua conexão.",
     errorSiteFailed: "Não foi possível baixar este link.",
-    errorTooLarge: "Este vídeo é grande demais para baixar (o limite é 4 GB).",
     errorUnsupportedMedia: "O arquivo baixado não está num formato que o Umbra consegue reproduzir.",
     errorImportFailed: "O download terminou, mas não foi possível adicioná-lo à biblioteca.",
   },

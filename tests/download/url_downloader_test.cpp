@@ -77,9 +77,6 @@ class FakeTransport : public IDownloadTransport {
    public:
     std::map<std::string, std::string> files;
     std::vector<std::string> requested;
-    // Reported as the Content-Length when set.
-    std::uint64_t reportedTotal = 0;
-
     bool downloadToFile(
         const std::string& url, const fs::path& destination,
         const std::function<bool(std::uint64_t, std::uint64_t)>& onProgress) override {
@@ -88,7 +85,7 @@ class FakeTransport : public IDownloadTransport {
         if (it == files.end()) {
             return false;
         }
-        const std::uint64_t total = reportedTotal ? reportedTotal : it->second.size();
+        const std::uint64_t total = it->second.size();
         if (!onProgress(0, total)) {
             return false;
         }
@@ -172,9 +169,8 @@ class UrlDownloaderTest : public ::testing::Test {
 
     void TearDown() override { fs::remove_all(root_); }
 
-    std::unique_ptr<UrlDownloader> make(std::uint64_t maxBytes = UrlDownloader::kDefaultMaxBytes) {
-        return std::make_unique<UrlDownloader>(transport_, runner_, toolsDir_, workDir_,
-                                               DownloadToolSources{}, maxBytes);
+    std::unique_ptr<UrlDownloader> make() {
+        return std::make_unique<UrlDownloader>(transport_, runner_, toolsDir_, workDir_);
     }
 
     DownloadStatus runToEnd(UrlDownloader& downloader, const std::string& url) {
@@ -211,15 +207,6 @@ TEST_F(UrlDownloaderTest, AFailedDirectDownloadIsANetworkError) {
     const DownloadStatus status = runToEnd(*downloader, "https://cdn.example.com/missing.mp4");
     EXPECT_EQ(status.phase, DownloadPhase::Failed);
     EXPECT_EQ(status.error, DownloadError::NetworkFailed);
-}
-
-TEST_F(UrlDownloaderTest, RefusesADirectDownloadOverTheSizeLimit) {
-    transport_.files["https://cdn.example.com/huge.mp4"] = "small";
-    transport_.reportedTotal = 5000;
-    auto downloader = make(/*maxBytes=*/1000);
-    const DownloadStatus status = runToEnd(*downloader, "https://cdn.example.com/huge.mp4");
-    EXPECT_EQ(status.phase, DownloadPhase::Failed);
-    EXPECT_EQ(status.error, DownloadError::TooLarge);
 }
 
 TEST_F(UrlDownloaderTest, FetchesVerifiesAndUsesTheToolsForASitePage) {
@@ -299,15 +286,6 @@ TEST_F(UrlDownloaderTest, ReportsYtDlpsOwnErrorMessage) {
     EXPECT_EQ(status.phase, DownloadPhase::Failed);
     EXPECT_EQ(status.error, DownloadError::SiteFailed);
     EXPECT_EQ(status.errorDetail, "[youtube] abc: Video unavailable");
-}
-
-TEST_F(UrlDownloaderTest, ReportsAVideoOverTheSizeLimit) {
-    runner_.outputs.clear();
-    runner_.lines = {
-        "[download] File is larger than max-filesize (5000 bytes > 1000 bytes). Aborting."};
-    auto downloader = make();
-    const DownloadStatus status = runToEnd(*downloader, "https://www.youtube.com/watch?v=abc");
-    EXPECT_EQ(status.error, DownloadError::TooLarge);
 }
 
 TEST_F(UrlDownloaderTest, IgnoresIntermediateFilesAndRejectsUnplayableResults) {

@@ -40,8 +40,7 @@ inline constexpr const char* kYtDlpProgressMarker = "umbra-progress";
 // changing what Umbra runs.
 std::vector<std::string> buildYtDlpArguments(const std::string& url,
                                              const std::filesystem::path& outputDir,
-                                             const std::filesystem::path& ffmpegDir,
-                                             std::uint64_t maxFileBytes);
+                                             const std::filesystem::path& ffmpegDir);
 
 struct YtDlpProgress {
     std::uint64_t downloadedBytes = 0;
@@ -61,9 +60,6 @@ bool isYtDlpPostProcessingLine(const std::string& line);
 // download failed (yt-dlp's own English text — it's specific, e.g. "Video
 // unavailable", where a generic translated message would lose that).
 std::optional<std::string> parseYtDlpErrorLine(const std::string& line);
-
-// yt-dlp says this when --max-filesize ruled out every format.
-bool isYtDlpTooLargeLine(const std::string& line);
 
 // Quotes args (args[0] being the program) into one Windows command line
 // that CommandLineToArgvW / the MSVC runtime splits back into exactly

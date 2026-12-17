@@ -36,23 +36,22 @@ std::string valueAfter(const std::vector<std::string>& args, const std::string& 
 }  // namespace
 
 TEST(YtDlpCommand, PutsTheUrlLastAfterAnEndOfOptionsMarker) {
-    const auto args = buildYtDlpArguments("https://youtu.be/abc", "out", "tools/ffmpeg", 1000);
+    const auto args = buildYtDlpArguments("https://youtu.be/abc", "out", "tools/ffmpeg");
     ASSERT_GE(args.size(), 2u);
     EXPECT_EQ(args[args.size() - 2], "--");
     EXPECT_EQ(args.back(), "https://youtu.be/abc");
 }
 
 TEST(YtDlpCommand, IgnoresUserConfigAndPlaylists) {
-    const auto args = buildYtDlpArguments("https://youtu.be/abc", "out", "ff", 1000);
+    const auto args = buildYtDlpArguments("https://youtu.be/abc", "out", "ff");
     EXPECT_TRUE(contains(args, "--no-config"));
     EXPECT_TRUE(contains(args, "--no-playlist"));
 }
 
 TEST(YtDlpCommand, MergesVideoAndAudioIntoAnMp4WithTheGivenFfmpeg) {
-    const auto args = buildYtDlpArguments("https://youtu.be/abc", "out", "ff", 1000);
+    const auto args = buildYtDlpArguments("https://youtu.be/abc", "out", "ff");
     EXPECT_EQ(valueAfter(args, "--merge-output-format"), "mp4");
     EXPECT_EQ(valueAfter(args, "--ffmpeg-location"), std::filesystem::path("ff").string());
-    EXPECT_EQ(valueAfter(args, "--max-filesize"), "1000");
     EXPECT_EQ(valueAfter(args, "-o"), (std::filesystem::path("out") / "media.%(ext)s").string());
     // Video and audio, not one or the other.
     EXPECT_NE(valueAfter(args, "-f").find("+ba"), std::string::npos);
@@ -79,7 +78,7 @@ TEST(YtDlpCommand, IgnoresOtherOutput) {
     EXPECT_FALSE(parseYtDlpProgressLine(""));
 }
 
-TEST(YtDlpCommand, RecognizesPostProcessingErrorsAndSizeLimit) {
+TEST(YtDlpCommand, RecognizesPostProcessingAndErrors) {
     EXPECT_TRUE(isYtDlpPostProcessingLine("[Merger] Merging formats into \"media.mp4\""));
     EXPECT_TRUE(isYtDlpPostProcessingLine("[FixupM3u8] Fixing MPEG-TS in MP4 container"));
     EXPECT_FALSE(isYtDlpPostProcessingLine("[download] Destination: media.f137.mp4"));
@@ -87,9 +86,6 @@ TEST(YtDlpCommand, RecognizesPostProcessingErrorsAndSizeLimit) {
     EXPECT_EQ(parseYtDlpErrorLine("ERROR: [youtube] abc: Video unavailable"),
               "[youtube] abc: Video unavailable");
     EXPECT_FALSE(parseYtDlpErrorLine("WARNING: something"));
-
-    EXPECT_TRUE(isYtDlpTooLargeLine(
-        "[download] File is larger than max-filesize (5000 bytes > 1000 bytes). Aborting."));
 }
 
 TEST(WindowsCommandLine, LeavesPlainArgumentsAlone) {

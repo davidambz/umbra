@@ -113,7 +113,6 @@ export interface Strings {
     errorToolSetupFailed: string;
     errorNetworkFailed: string;
     errorSiteFailed: string;
-    errorTooLarge: string;
     errorUnsupportedMedia: string;
     errorImportFailed: string;
   };

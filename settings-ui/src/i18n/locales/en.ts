@@ -113,7 +113,6 @@ export const en: Strings = {
     errorToolSetupFailed: "Couldn't download the tools this link needs. Check your connection and try again.",
     errorNetworkFailed: "The download failed. Check the link and your connection.",
     errorSiteFailed: "This link couldn't be downloaded.",
-    errorTooLarge: "This video is too large to download (the limit is 4 GB).",
     errorUnsupportedMedia: "The downloaded file isn't in a format Umbra can play.",
     errorImportFailed: "The download finished, but adding it to the library failed.",
   },

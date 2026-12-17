@@ -109,7 +109,6 @@ export const fr: Strings = {
     errorToolSetupFailed: "Impossible de télécharger les outils nécessaires à ce lien. Vérifiez votre connexion et réessayez.",
     errorNetworkFailed: "Le téléchargement a échoué. Vérifiez le lien et votre connexion.",
     errorSiteFailed: "Ce lien n'a pas pu être téléchargé.",
-    errorTooLarge: "Cette vidéo est trop volumineuse pour être téléchargée (la limite est de 4 Go).",
     errorUnsupportedMedia: "Le fichier téléchargé n'est pas dans un format qu'Umbra peut lire.",
     errorImportFailed: "Le téléchargement est terminé, mais l'ajout à la bibliothèque a échoué.",
   },

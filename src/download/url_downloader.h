@@ -75,7 +75,6 @@ enum class DownloadError {
     ToolSetupFailed,   // couldn't fetch or verify yt-dlp/ffmpeg
     NetworkFailed,     // a direct link couldn't be downloaded
     SiteFailed,        // yt-dlp failed (errorDetail says why)
-    TooLarge,          // over UrlDownloader's size limit
     UnsupportedMedia,  // downloaded fine, but not something Umbra plays
 };
 
@@ -128,13 +127,12 @@ bool extractZipBinFolder(const std::filesystem::path& zipPath,
 class UrlDownloader {
    public:
     static constexpr int kYtDlpMaxAgeDays = 7;
-    static constexpr std::uint64_t kDefaultMaxBytes = 4ull * 1024 * 1024 * 1024;
 
     // transport and runner must outlive this. Downloads go to workDir,
     // which this owns: reset() empties it.
     UrlDownloader(IDownloadTransport& transport, IProcessRunner& runner,
                   std::filesystem::path toolsDir, std::filesystem::path workDir,
-                  DownloadToolSources sources = {}, std::uint64_t maxBytes = kDefaultMaxBytes);
+                  DownloadToolSources sources = {});
     // Cancels and waits for any download in progress.
     ~UrlDownloader();
 
@@ -175,7 +173,6 @@ class UrlDownloader {
     std::filesystem::path toolsDir_;
     std::filesystem::path workDir_;
     DownloadToolSources sources_;
-    std::uint64_t maxBytes_;
 
     mutable std::mutex mutex_;
     DownloadStatus status_;

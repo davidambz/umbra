@@ -110,7 +110,6 @@ export const es: Strings = {
     errorToolSetupFailed: "No se pudieron descargar las herramientas que necesita este enlace. Comprueba tu conexión e inténtalo de nuevo.",
     errorNetworkFailed: "La descarga falló. Comprueba el enlace y tu conexión.",
     errorSiteFailed: "No se pudo descargar este enlace.",
-    errorTooLarge: "Este vídeo es demasiado grande para descargarlo (el límite es 4 GB).",
     errorUnsupportedMedia: "El archivo descargado no está en un formato que Umbra pueda reproducir.",
     errorImportFailed: "La descarga terminó, pero no se pudo añadir a la biblioteca.",
   },

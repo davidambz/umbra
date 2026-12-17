@@ -110,7 +110,6 @@ export const zhCN: Strings = {
     errorToolSetupFailed: "无法下载此链接所需的工具。请检查网络连接后重试。",
     errorNetworkFailed: "下载失败。请检查链接和网络连接。",
     errorSiteFailed: "无法下载此链接。",
-    errorTooLarge: "此视频太大，无法下载（上限为 4 GB）。",
     errorUnsupportedMedia: "下载的文件格式 Umbra 无法播放。",
     errorImportFailed: "下载已完成，但无法添加到库中。",
   },

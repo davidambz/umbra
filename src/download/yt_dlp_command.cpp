@@ -47,8 +47,7 @@ bool startsWith(const std::string& text, const std::string& prefix) {
 
 std::vector<std::string> buildYtDlpArguments(const std::string& url,
                                              const std::filesystem::path& outputDir,
-                                             const std::filesystem::path& ffmpegDir,
-                                             std::uint64_t maxFileBytes) {
+                                             const std::filesystem::path& ffmpegDir) {
     const std::string progressTemplate = std::string("download:") + kYtDlpProgressMarker +
                                          " %(progress.downloaded_bytes)s %(progress.total_bytes)s"
                                          " %(progress.total_bytes_estimate)s";
@@ -76,8 +75,6 @@ std::vector<std::string> buildYtDlpArguments(const std::string& url,
         "mp4",
         "--ffmpeg-location",
         ffmpegDir.string(),
-        "--max-filesize",
-        std::to_string(maxFileBytes),
         "-o",
         (outputDir / "media.%(ext)s").string(),
         "--",
@@ -121,12 +118,6 @@ std::optional<std::string> parseYtDlpErrorLine(const std::string& line) {
         return std::nullopt;
     }
     return line.substr(kPrefix.size());
-}
-
-bool isYtDlpTooLargeLine(const std::string& line) {
-    // "[download] File is larger than max-filesize (... bytes > ... bytes).
-    // Aborting."
-    return line.find("max-filesize") != std::string::npos;
 }
 
 std::string buildWindowsCommandLine(const std::vector<std::string>& args) {
