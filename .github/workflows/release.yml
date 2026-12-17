@@ -20,6 +20,13 @@ on:
 permissions:
   contents: write
 
+# The vcpkg ports tree everything builds against, pinned so upstream
+# renames can't break a build out of nowhere (webview2 became
+# webview2-sdk in December 2026 and broke the v0.2.0 release). Bump it
+# on purpose, together with any port renames in vcpkg.json.
+env:
+  VCPKG_COMMIT: 04a9d8e5212d01ee1dd9478eadd9caade4f8b0d4
+
 jobs:
   release:
     runs-on: windows-latest
@@ -44,12 +51,14 @@ jobs:
           path: |
             build/vcpkg_installed
             ~/vcpkg
-          key: vcpkg-windows-${{ hashFiles('vcpkg.json') }}
+          key: vcpkg-windows-${{ env.VCPKG_COMMIT }}-${{ hashFiles('vcpkg.json') }}
 
       - name: Bootstrap vcpkg
         run: |
           if (-not (Test-Path "$env:USERPROFILE\vcpkg\.git")) {
-            git clone --depth 1 https://github.com/microsoft/vcpkg.git "$env:USERPROFILE\vcpkg"
+            git init -q "$env:USERPROFILE\vcpkg"
+            git -C "$env:USERPROFILE\vcpkg" fetch -q --depth 1 https://github.com/microsoft/vcpkg.git $env:VCPKG_COMMIT
+            git -C "$env:USERPROFILE\vcpkg" checkout -q FETCH_HEAD
           }
           & "$env:USERPROFILE\vcpkg\bootstrap-vcpkg.bat" -disableMetrics
 
