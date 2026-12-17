@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createUiBridge } from "./bridge/uiBridge";
 import { useSystemTheme } from "./bridge/useSystemTheme";
 import { useSystemLanguage } from "./bridge/useSystemLanguage";
 import { scrubWallpaperFromAssignment } from "./assignmentUtils";
 import { playbackOptionsOf } from "./playback";
+import { useThumbnailCatchUp } from "./thumbnailCatchUp";
 import type {
   AppSettings,
   LibraryItem,
@@ -41,6 +42,13 @@ export default function App() {
   const [checkingForUpdate, setCheckingForUpdate] = useState(false);
   const [applyingUpdate, setApplyingUpdate] = useState(false);
   const [activeTab, setActiveTab] = useState<"wallpapers" | "settings">("wallpapers");
+  const getLibrary = useCallback(() => bridge.getLibrary(), [bridge]);
+  const watchThumbnail = useThumbnailCatchUp(getLibrary, setLibrary);
+
+  function addImportedItem(item: LibraryItem) {
+    setLibrary((prev) => [...prev, item]);
+    watchThumbnail(item);
+  }
   const tabRefs = useRef<Record<"wallpapers" | "settings", HTMLButtonElement | null>>({
     wallpapers: null,
     settings: null,
@@ -152,9 +160,15 @@ export default function App() {
   ): Promise<boolean> {
     const item = await bridge.importWallpaper(title, type);
     if (!item) return false;
-    setLibrary((prev) => [...prev, item]);
+    addImportedItem(item);
     return true;
   }
+
+  const urlImportApi = {
+    start: (title: string, url: string) => bridge.startUrlImport(title, url),
+    status: () => bridge.getUrlImportStatus(),
+    cancel: () => bridge.cancelUrlImport(),
+  };
 
   async function handleRenameWallpaper(id: string, newTitle: string) {
     try {
@@ -393,6 +407,8 @@ export default function App() {
           <AddWallpaperDialog
             onClose={() => setAddingWallpaper(false)}
             onImport={handleImportWallpaper}
+            urlImport={urlImportApi}
+            onUrlImported={addImportedItem}
           />
         )}
       </div>

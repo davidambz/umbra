@@ -17,11 +17,13 @@
 #pragma once
 
 #include <filesystem>
+#include <nlohmann/json.hpp>
 #include <string>
 
 #include "config/settings.h"
 #include "config/wallpaper_profile.h"
 #include "desktop/monitor_manager.h"
+#include "download/url_downloader.h"
 #include "library/library_manager.h"
 
 namespace umbra {
@@ -119,6 +121,17 @@ class IUiBridgeHost {
     // successful call typically means this process is about to receive a
     // Restart Manager shutdown request.
     virtual bool applyUpdate(const std::string& downloadUrl) = 0;
+
+    // "Add wallpaper → From a link" (#134), backed by UrlDownloader in the
+    // real app. Starts downloading url (already vetted with
+    // checkDownloadUrl()) on a background thread; false if a download is
+    // already running.
+    virtual bool startUrlDownload(const std::string& url) = 0;
+    virtual DownloadStatus urlDownloadStatus() = 0;
+    virtual void cancelUrlDownload() = 0;
+    // Deletes an ended download's files and returns to Idle; a no-op
+    // while one is still running.
+    virtual void discardUrlDownload() = 0;
 };
 
 // Implements the JSON request/response protocol settings-ui/'s
@@ -158,7 +171,15 @@ class UiBridge {
                                        const std::string& osLanguage);
 
    private:
+    // getUrlImportStatus's half of the link import: once the download
+    // has ended, imports the file under pendingUrlImportTitle_ (on this,
+    // the UI thread, like every other library change) and reports the
+    // outcome exactly once.
+    nlohmann::json takeUrlImportStatus();
+
     IUiBridgeHost& host_;
+    // The title startUrlImport was given, for the download in flight.
+    std::string pendingUrlImportTitle_;
 };
 
 }  // namespace umbra

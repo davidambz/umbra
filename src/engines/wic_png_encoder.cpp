@@ -17,12 +17,17 @@
 #include "engines/wic_png_encoder.h"
 
 #include <wincodec.h>
+#include <windows.h>
 #include <wrl/client.h>
+
+#include <system_error>
 
 namespace umbra {
 
-bool encodeBgraPixelsToPngFile(const std::vector<BYTE>& bgraPixels, UINT width, UINT height,
-                               const std::filesystem::path& path) {
+namespace {
+
+bool encodeToFile(const std::vector<BYTE>& bgraPixels, UINT width, UINT height,
+                  const std::filesystem::path& path) {
     Microsoft::WRL::ComPtr<IWICImagingFactory> factory;
     if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
                                 IID_PPV_ARGS(&factory)))) {
@@ -59,6 +64,25 @@ bool encodeBgraPixelsToPngFile(const std::vector<BYTE>& bgraPixels, UINT width, 
     }
 
     return SUCCEEDED(frame->Commit()) && SUCCEEDED(encoder->Commit());
+}
+
+}  // namespace
+
+bool encodeBgraPixelsToPngFile(const std::vector<BYTE>& bgraPixels, UINT width, UINT height,
+                               const std::filesystem::path& path) {
+    // Written under a temporary name and renamed into place once complete,
+    // so a reader (the Settings window polling for a thumbnail, the lock
+    // screen picking up its image) never sees a half-written PNG. The WIC
+    // stream is closed when encodeToFile returns, before the rename.
+    std::filesystem::path partial = path;
+    partial += L".partial";
+    if (!encodeToFile(bgraPixels, width, height, partial) ||
+        !MoveFileExW(partial.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        std::error_code ec;
+        std::filesystem::remove(partial, ec);
+        return false;
+    }
+    return true;
 }
 
 }  // namespace umbra

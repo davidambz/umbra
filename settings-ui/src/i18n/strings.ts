@@ -95,6 +95,26 @@ export interface Strings {
     note: string;
     cancelledMessage: string;
     genericFailedMessage: string;
+    sourceFieldLabel: string;
+    sourceFile: string;
+    sourceLink: string;
+    urlFieldLabel: string;
+    urlPlaceholder: string;
+    linkHint: string;
+    linkNote: string;
+    downloadAndImport: string;
+    cancelDownload: string;
+    cancelling: string;
+    phasePreparing: string;
+    phaseDownloading: string;
+    phaseProcessing: string;
+    invalidUrl: string;
+    downloadCancelled: string;
+    errorToolSetupFailed: string;
+    errorNetworkFailed: string;
+    errorSiteFailed: string;
+    errorUnsupportedMedia: string;
+    errorImportFailed: string;
   };
   settingsPanel: {
     appearanceHeading: string;

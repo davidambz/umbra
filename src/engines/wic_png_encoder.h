@@ -32,7 +32,9 @@ namespace umbra {
 // and silently substitutes an encoder-supported one instead of failing —
 // without also swapping the caller's bytes to match. This verifies the
 // requested BGRA format actually stuck before writing pixels, rather than
-// trusting that substitution never happens. Returns false on any failure.
+// trusting that substitution never happens. The file appears at path
+// complete or not at all (written aside, then renamed over it). Returns
+// false on any failure.
 bool encodeBgraPixelsToPngFile(const std::vector<BYTE>& bgraPixels, UINT width, UINT height,
                                const std::filesystem::path& path);
 

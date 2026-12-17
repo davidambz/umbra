@@ -13,6 +13,7 @@ add_executable(unit_tests
     engines/time_stretcher_test.cpp
     engines/audio_controls_test.cpp
     engines/retry_backoff_test.cpp
+    engines/thumbnail_frame_choice_test.cpp
     engines/frame_scheduler_test.cpp
     power/power_state_test.cpp
     power/fullscreen_watcher_test.cpp
@@ -24,6 +25,10 @@ add_executable(unit_tests
     app/tray_strings_test.cpp
     app/version_compare_test.cpp
     ui/ui_bridge_test.cpp
+    download/download_url_test.cpp
+    download/yt_dlp_command_test.cpp
+    download/sha256_test.cpp
+    download/url_downloader_test.cpp
 )
 target_include_directories(unit_tests PRIVATE .)
 

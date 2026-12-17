@@ -34,6 +34,16 @@ enum class ImportError {
     CopyFailed,
 };
 
+// How import() brings a single video/image file in. Move is for a file
+// Umbra itself downloaded (#134): it's thrown away right after, and a
+// rename on the same volume is instant where copying a multi-GB video
+// would take a minute. If the rename can't be done (another volume), it
+// falls back to a copy and then removes the source.
+enum class ImportTransfer {
+    Copy,
+    Move,
+};
+
 struct ImportResult {
     bool success = false;
     ImportError error = ImportError::None;
@@ -77,6 +87,20 @@ WallpaperType detectImportedFolderType(const std::filesystem::path& importedDir)
 // content (a single video/image file, or a folder/zip for a Web project)
 // into its own per-title directory, and renaming/removing entries.
 //
+// Which generation of ThumbnailGenerator made the thumbnails under a
+// library's storage root. Bumped whenever it starts picking frames
+// differently, so thumbnails made by an older one are redone once on the
+// next start (2: skips dark opening frames). Kept in a small marker file
+// in the storage root, which list() ignores since it isn't a folder.
+inline constexpr int kThumbnailVersion = 2;
+
+// True when storageRoot's thumbnails predate kThumbnailVersion, including
+// when no marker has ever been written.
+bool thumbnailsOutdated(const std::filesystem::path& storageRoot);
+
+// Records that storageRoot's thumbnails are now kThumbnailVersion.
+void markThumbnailsCurrent(const std::filesystem::path& storageRoot);
+
 // Pure filesystem logic, no Win32 dependency — part of the hexagonal core.
 class LibraryManager {
    public:
@@ -85,8 +109,16 @@ class LibraryManager {
     // Copies/extracts sourcePath into <storageRoot>/<title>/, normalizing the
     // internal file name by detected type (video.<ext>, image.<ext>; Web
     // content is copied as-is). Fails if the destination folder already
-    // exists, or if a Web source has no root-level index.html.
-    ImportResult import(const std::string& title, const std::filesystem::path& sourcePath);
+    // exists, or if a Web source has no root-level index.html. transfer
+    // only applies to a video/image file; Web content is always copied.
+    ImportResult import(const std::string& title, const std::filesystem::path& sourcePath,
+                        ImportTransfer transfer = ImportTransfer::Copy);
+
+    // Whether import() would accept title for a new wallpaper — TitleEmpty,
+    // InvalidTitle, DestinationAlreadyExists or None. Lets a slow import
+    // (downloading from a link, #134) fail up front instead of after the
+    // download.
+    ImportError checkNewTitle(const std::string& title) const;
 
     // Renames <storageRoot>/<oldTitle>/ to <storageRoot>/<newTitle>/.
     bool rename(const std::string& oldTitle, const std::string& newTitle);
@@ -108,6 +140,8 @@ class LibraryManager {
     // storageRoot_'s immediate subdirectories (one per title, per
     // import()'s layout) rather than tracked separately.
     std::vector<LibraryEntry> list() const;
+
+    const std::filesystem::path& storageRoot() const { return storageRoot_; }
 
    private:
     std::filesystem::path storageRoot_;

@@ -161,7 +161,22 @@ fs::path LibraryManager::thumbnailPathForTitle(const std::string& title) const {
     return pathForTitle(title) / "thumbnail.png";
 }
 
-ImportResult LibraryManager::import(const std::string& title, const fs::path& sourcePath) {
+ImportError LibraryManager::checkNewTitle(const std::string& title) const {
+    if (title.empty()) {
+        return ImportError::TitleEmpty;
+    }
+    if (!isValidTitle(title)) {
+        return ImportError::InvalidTitle;
+    }
+    std::error_code ec;
+    if (fs::exists(pathForTitle(title), ec)) {
+        return ImportError::DestinationAlreadyExists;
+    }
+    return ImportError::None;
+}
+
+ImportResult LibraryManager::import(const std::string& title, const fs::path& sourcePath,
+                                    ImportTransfer transfer) {
     ImportResult result;
 
     if (title.empty()) {
@@ -227,7 +242,20 @@ ImportResult LibraryManager::import(const std::string& title, const fs::path& so
     } else {
         const std::string normalizedName = (type == WallpaperType::Video ? "video" : "image") +
                                            toLower(sourcePath.extension().string());
-        fs::copy_file(sourcePath, destDir / normalizedName, fs::copy_options::none, ec);
+        const fs::path destFile = destDir / normalizedName;
+        bool moved = false;
+        if (transfer == ImportTransfer::Move) {
+            fs::rename(sourcePath, destFile, ec);
+            moved = !ec;
+            ec.clear();
+        }
+        if (!moved) {
+            fs::copy_file(sourcePath, destFile, fs::copy_options::none, ec);
+            if (!ec && transfer == ImportTransfer::Move) {
+                std::error_code removeEc;
+                fs::remove(sourcePath, removeEc);
+            }
+        }
         if (ec) {
             fs::remove_all(destDir, ec);
             result.error = ImportError::CopyFailed;
@@ -268,6 +296,30 @@ bool LibraryManager::remove(const std::string& title) {
     std::error_code ec;
     const auto removedCount = fs::remove_all(pathForTitle(title), ec);
     return !ec && removedCount > 0;
+}
+
+namespace {
+
+fs::path thumbnailVersionMarker(const fs::path& storageRoot) {
+    return storageRoot / "thumbnails.version";
+}
+
+}  // namespace
+
+bool thumbnailsOutdated(const fs::path& storageRoot) {
+    std::ifstream marker(thumbnailVersionMarker(storageRoot));
+    int version = 0;
+    if (!(marker >> version)) {
+        return true;
+    }
+    return version < kThumbnailVersion;
+}
+
+void markThumbnailsCurrent(const fs::path& storageRoot) {
+    std::error_code ec;
+    fs::create_directories(storageRoot, ec);
+    std::ofstream marker(thumbnailVersionMarker(storageRoot), std::ios::trunc);
+    marker << kThumbnailVersion << '\n';
 }
 
 std::vector<LibraryEntry> LibraryManager::list() const {
@@ -312,8 +364,8 @@ std::vector<LibraryEntry> LibraryManager::list() const {
         std::error_code thumbnailEc;
         const bool hasThumbnail = fs::exists(thumbnailPath, thumbnailEc);
 
-        entries.push_back(LibraryEntry{title, type, entry.path(),
-                                       hasThumbnail ? thumbnailPath : fs::path{}});
+        entries.push_back(
+            LibraryEntry{title, type, entry.path(), hasThumbnail ? thumbnailPath : fs::path{}});
     }
 
     return entries;

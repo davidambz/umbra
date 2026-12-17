@@ -7,6 +7,7 @@ import type {
   Playlist,
   Theme,
   UpdateCheckResult,
+  UrlImportStatus,
   WallpaperType,
 } from "../types";
 import { scrubWallpaperFromAssignment } from "../assignmentUtils";
@@ -44,6 +45,15 @@ export interface UiBridge {
    * if the user cancelled or the import failed.
    */
   importWallpaper(title: string, type: WallpaperType): Promise<LibraryItem | null>;
+  /**
+   * "Add wallpaper → From a link" (#134): starts downloading url in the background, to be imported
+   * as title. Rejects up front for a taken/invalid title, a non-http(s) link, or another download
+   * still running. Progress and the outcome come from polling getUrlImportStatus().
+   */
+  startUrlImport(title: string, url: string): Promise<void>;
+  getUrlImportStatus(): Promise<UrlImportStatus>;
+  /** Asks the running download to stop; getUrlImportStatus() then reports "cancelled". */
+  cancelUrlImport(): Promise<void>;
   renameWallpaper(id: string, newTitle: string): Promise<void>;
   removeWallpaper(id: string): Promise<void>;
 
@@ -180,8 +190,12 @@ media?.addEventListener?.("change", (event) => {
   globalThemeListeners.forEach((listener) => listener(theme));
 });
 
+const MOCK_DOWNLOAD_MS = 3000;
+
 function createMockUiBridge(): UiBridge {
   const state = loadState();
+  let mockDownload: { title: string; startedAt: number; cancelled: boolean; ended: boolean } | null =
+    null;
 
   return {
     async getMonitors() {
@@ -269,6 +283,37 @@ function createMockUiBridge(): UiBridge {
       state.library.push(item);
       saveState(state);
       return item;
+    },
+    async startUrlImport(title, url) {
+      if (state.library.some((entry) => entry.title === title)) {
+        throw new Error(`A wallpaper named "${title}" already exists.`);
+      }
+      if (!/^https?:\/\/\S+$/i.test(url)) {
+        throw new Error("Only http:// and https:// links can be downloaded.");
+      }
+      if (mockDownload && !mockDownload.ended) {
+        throw new Error("Another download is still in progress.");
+      }
+      mockDownload = { title, startedAt: Date.now(), cancelled: false, ended: false };
+    },
+    async getUrlImportStatus() {
+      // Pretends to take MOCK_DOWNLOAD_MS, so the progress UI can be seen in `npm run dev`.
+      const download = mockDownload;
+      if (!download || download.ended) return { phase: "idle", fraction: null };
+      if (download.cancelled) {
+        download.ended = true;
+        return { phase: "cancelled", fraction: null };
+      }
+      const elapsed = (Date.now() - download.startedAt) / MOCK_DOWNLOAD_MS;
+      if (elapsed < 1) return { phase: "downloading", fraction: elapsed };
+      download.ended = true;
+      const item: LibraryItem = { id: nextMockId(), title: download.title, type: "video" };
+      state.library.push(item);
+      saveState(state);
+      return { phase: "done", fraction: 1, item };
+    },
+    async cancelUrlImport() {
+      if (mockDownload) mockDownload.cancelled = true;
     },
     async renameWallpaper(id, newTitle) {
       const item = state.library.find((entry) => entry.id === id);

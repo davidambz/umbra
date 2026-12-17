@@ -27,8 +27,9 @@ namespace umbra {
 // see IUiBridgeHost::generateThumbnail (ui_bridge.h), which this backs on
 // Windows for the small Library/MonitorCard previews, and
 // LockScreenSync::syncFromContentFile (desktop/lock_screen_sync.*), which
-// wants a full-quality frame instead. Video: grabs the first decoded frame
-// via a short-lived Media Foundation source reader. Image: decodes frame 0
+// wants a full-quality frame instead. Video: grabs the first frame that
+// isn't black (see thumbnail_frame_choice.h) via a short-lived Media
+// Foundation source reader. Image: decodes frame 0
 // via WIC (the same approach as ImageEngine, minus GIF/APNG's multi-frame
 // canvas compositing — a single representative frame is enough for a
 // preview). Web has no single frame to grab and is silently skipped.
